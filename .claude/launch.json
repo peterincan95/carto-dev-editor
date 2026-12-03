@@ -1,0 +1,17 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "sample-arcgis",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["--prefix", "samples", "run", "arcgis"],
+      "port": 5181
+    },
+    {
+      "name": "sample-webgl",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["--prefix", "samples", "run", "webgl"],
+      "port": 5182
+    }
+  ]
+}

@@ -1,0 +1,90 @@
+:root {
+  --ink: #1f2328;
+  --ink-muted: #5b636d;
+  --paper: #fbfaf7;
+  --line: #ddd9d0;
+  --accent: #b5452f;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  color: var(--ink);
+}
+
+html, body { margin: 0; height: 100%; }
+
+.app {
+  display: grid;
+  grid-template-columns: 340px 1fr;
+  height: 100%;
+}
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 24px 22px;
+  overflow-y: auto;
+  background: var(--paper);
+  border-right: 1px solid var(--line);
+}
+
+.title {
+  margin: 0;
+  font-size: 1.5rem;
+  line-height: 1.2;
+}
+
+.subtitle {
+  margin: 6px 0 0;
+  color: var(--ink-muted);
+}
+
+.intro { margin: 0; line-height: 1.55; }
+
+.legend h2 { margin: 0 0 8px; font-size: 0.8rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-muted); }
+.legend h3 { margin: 14px 0 6px; font-size: 0.95rem; }
+.legend ul { list-style: none; margin: 0; padding: 0; }
+.legend-groups > li { margin-bottom: 8px; }
+.legend-group { font-weight: 600; font-size: 0.9rem; }
+.legend-groups ul li,
+.legend-breaks li { display: flex; align-items: center; gap: 8px; padding: 2px 0 2px 4px; font-size: 0.9rem; }
+
+.swatch {
+  width: 14px;
+  height: 14px;
+  border: 1px solid rgb(0 0 0 / 0.15);
+  flex: none;
+}
+.swatch-point { border-radius: 50%; }
+
+.notice {
+  padding: 10px 12px;
+  background: #f4ebe2;
+  border-left: 3px solid var(--accent);
+  font-size: 0.9rem;
+  line-height: 1.45;
+}
+
+.controls { display: flex; align-items: center; gap: 14px; }
+
+.btn {
+  padding: 8px 14px;
+  border: 1px solid var(--ink);
+  background: var(--ink);
+  color: var(--paper);
+  font: inherit;
+  cursor: pointer;
+}
+.btn:hover { background: #3a4049; }
+
+.toggle { display: flex; align-items: center; gap: 6px; font-size: 0.9rem; }
+
+.footer { margin-top: auto; color: var(--ink-muted); font-size: 0.8rem; }
+
+.map-wrap { position: relative; }
+#map { position: absolute; inset: 0; }
+
+@media (max-width: 760px) {
+  .app { grid-template-columns: 1fr; grid-template-rows: auto 60vh; }
+  .panel { border-right: 0; border-bottom: 1px solid var(--line); }
+}
+
+.nav-link { display: inline-block; margin-top: 10px; color: var(--accent); font-size: 0.9rem; }

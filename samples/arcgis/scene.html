@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title></title>
+  </head>
+  <body>
+    <div class="app">
+      <aside class="panel">
+        <header class="panel-header">
+          <h1 class="title" data-copy="header.title"></h1>
+          <p class="subtitle" data-copy="scene.subtitle"></p>
+          <a class="nav-link" href="./" data-copy="nav.toMap"></a>
+        </header>
+        <section class="legend" aria-labelledby="legend-heading">
+          <h2 id="legend-heading" data-copy="legend.heading"></h2>
+          <h3 data-copy="legend.pointsHeading"></h3>
+          <ul class="legend-groups" id="legend-points"></ul>
+        </section>
+        <footer class="footer" data-copy="footer"></footer>
+      </aside>
+      <main class="map-wrap">
+        <arcgis-scene id="map" ground="world-elevation"></arcgis-scene>
+      </main>
+    </div>
+    <script type="module" src="/src/scene.js"></script>
+  </body>
+</html>

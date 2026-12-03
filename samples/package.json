@@ -1,0 +1,18 @@
+{
+  "name": "carto-dev-editor-samples",
+  "private": true,
+  "type": "module",
+  "description": "Small test apps for carto-dev-editor: one ArcGIS map, one three.js (WebGL) map.",
+  "scripts": {
+    "arcgis": "vite --config arcgis/vite.config.js",
+    "webgl": "vite --config webgl/vite.config.js"
+  },
+  "dependencies": {
+    "@arcgis/core": "^5.2.7",
+    "@arcgis/map-components": "^5.2.7",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "vite": "^8.4.0"
+  }
+}

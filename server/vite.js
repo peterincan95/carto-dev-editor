@@ -1,0 +1,117 @@
+// Vite plugin for the editor. Dev server only: it never runs in `vite build`,
+// so nothing of the editor reaches the published site.
+//
+//   import devEditor from "carto-dev-editor/vite";
+//   plugins: [devEditor({
+//     copy:   ["src/strings.js"],   // modules holding the app's copy (Copy mode)
+//     css:    ["src/style.css"],    // stylesheets Style mode may edit
+//     config: ["src/config.js"],    // modules whose values the map/scene/tunable modes may set
+//   })]
+//
+// It does three things:
+// - injects the editor into every page the dev server serves, with the copy
+//   and config modules already loaded (the same module instances the app uses, so edits
+//   show in the app's own objects too);
+// - answers POST /__dev-editor/save, which writes the session's edits into the
+//   files above and no others (handlers.js);
+// - keeps a file it just wrote from reloading the page: the editor has already
+//   applied the change live, and a reload would lose the map view. A change
+//   made by anyone else (an editor, Claude) still reloads as usual.
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { createHandlers } from "./handlers.js";
+
+const PKG = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const VIRTUAL = "virtual:carto-dev-editor";
+const ROUTE = "/__dev-editor/";
+const slash = (p) => p.replace(/\\/g, "/");
+
+export default function devEditor(options = {}) {
+  const opts = { copy: [], css: [], config: [], ...options };
+  let root = process.cwd();
+  // absolute file -> texts we wrote in the last few seconds
+  const recent = new Map();
+
+  function remember(abs, text) {
+    const key = path.normalize(abs);
+    if (!recent.has(key)) recent.set(key, new Set());
+    const texts = recent.get(key);
+    texts.add(text);
+    setTimeout(() => {
+      texts.delete(text);
+      if (!texts.size && recent.get(key) === texts) recent.delete(key);
+    }, 5000);
+  }
+  const ours = async (file, read) => {
+    const texts = recent.get(path.normalize(file));
+    return texts ? texts.has(await read()) : false;
+  };
+
+  return {
+    name: "carto-dev-editor",
+    apply: "serve",
+
+    // Linked from outside the project: let the dev server serve the editor's files
+    config(config) {
+      const projectRoot = path.resolve(config.root ?? process.cwd());
+      return { server: { fs: { allow: [projectRoot, PKG] } } };
+    },
+    configResolved(config) { root = config.root; },
+
+    resolveId(id) {
+      if (id === VIRTUAL || id === `/@id/${VIRTUAL}`) return `\0${VIRTUAL}`;
+      return null;
+    },
+    load(id) {
+      if (id !== `\0${VIRTUAL}`) return null;
+      const mods = (list, prefix) => list.map((f, i) => ({ f: slash(f), name: `${prefix}${i}` }));
+      const copy = mods(opts.copy, "copy");
+      const config = mods(opts.config, "config");
+      const list = (items) => `[${items.map(({ f, name }) => `{ file: ${JSON.stringify(f)}, module: ${name} }`).join(", ")}]`;
+      return [
+        `import { startEditor } from ${JSON.stringify(slash(path.join(PKG, "src/index.js")))};`,
+        ...[...copy, ...config].map(({ f, name }) => `import * as ${name} from ${JSON.stringify(`/${f.replace(/^\.?\//, "")}`)};`),
+        "startEditor({",
+        `  copy: ${list(copy)},`,
+        `  config: ${list(config)},`,
+        `  css: ${JSON.stringify(opts.css.map(slash))},`,
+        "});",
+      ].join("\n");
+    },
+    transformIndexHtml() {
+      return [{ tag: "script", attrs: { type: "module", src: `/@id/${VIRTUAL}` }, injectTo: "body" }];
+    },
+
+    configureServer(server) {
+      const handlers = createHandlers({ root, ...opts, onWrite: remember });
+      server.middlewares.use(ROUTE, (req, res) => {
+        const name = req.url.replace(/^\//, "").split("?")[0];
+        const send = (status, data) => {
+          res.statusCode = status;
+          res.setHeader("Content-Type", "application/json");
+          res.end(JSON.stringify(data));
+        };
+        if (req.method !== "POST" || !handlers[name]) return send(404, { error: "Unknown editor request." });
+        let raw = "";
+        req.on("data", (c) => { raw += c; });
+        req.on("end", () => {
+          try {
+            send(200, handlers[name](JSON.parse(raw || "{}")));
+          } catch (err) {
+            send(400, { error: err.message });
+          }
+        });
+      });
+    },
+
+    // Vite 6+: the per-environment hook; older Vite: handleHotUpdate
+    async hotUpdate({ file, read }) {
+      if (await ours(file, read)) return [];
+      return undefined;
+    },
+    async handleHotUpdate({ file, read }) {
+      if (await ours(file, read)) return [];
+      return undefined;
+    },
+  };
+}

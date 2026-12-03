@@ -1,0 +1,185 @@
+// Shared pieces of the editor UI: element helper, icons, the edit popup, the
+// hover highlight, toasts and requests to the dev server.
+
+export function h(tag, attrs = {}, ...children) {
+  const node = tag === "svg" || tag === "path" || tag === "circle"
+    ? document.createElementNS("http://www.w3.org/2000/svg", tag)
+    : document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v == null || v === false) continue;
+    if (k === "class") node.setAttribute("class", v);
+    else if (k.startsWith("on") && typeof v === "function") node.addEventListener(k.slice(2), v);
+    else if (k in node && typeof v !== "string" && !(node instanceof SVGElement)) node[k] = v;
+    else node.setAttribute(k, v === true ? "" : v);
+  }
+  node.append(...children.flat(Infinity).filter((c) => c != null && c !== false));
+  return node;
+}
+
+// 24×24 stroke icons
+const ICONS = {
+  pencil: "M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4",
+  text: "M5 6V4h14v2M12 4v16M9 20h6",
+  undo: "M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3",
+  redo: "M15 14l5-5-5-5M20 9H10a6 6 0 0 0 0 12h3",
+  save: "M5 4h11l3 3v13H5zM8 4v5h7V4M8 20v-6h8v6",
+  list: "M9 6h11M9 12h11M9 18h11M4 6h1M4 12h1M4 18h1",
+  x: "M6 6l12 12M18 6L6 18",
+  back: "M15 5l-7 7 7 7",
+  up: "M6 15l6-6 6 6",
+  next: "M9 5l7 7-7 7",
+  search: "M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13zM15.5 15.5L20 20",
+  grip: "M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01",
+  brush: "M20 4l-9 9M14 4l6 6M9 13c-2.5 0-4.5 1.8-4.5 4.3 0 1.2-.8 2.2-2 2.7 3.5 1.2 8.5.4 9.4-3.4L9 13z",
+  plus: "M12 5v14M5 12h14",
+  layers: "M12 3l9 5-9 5-9-5zM3 13l9 5 9-5",
+  dot: "M12 11.5a.5.5 0 1 0 0 1 .5.5 0 0 0 0-1",
+  sliders: "M4 7h10M18 7h2M4 17h2M10 17h10M16 5v4M8 15v4",
+  book: "M5 4h10a4 4 0 0 1 4 4v12H9a4 4 0 0 1-4-4zM5 16a4 4 0 0 1 4-4h10",
+  globe: "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18",
+  camera: "M4 8h3l2-3h6l2 3h3v11H4zM12 10a3 3 0 1 0 0 6a3 3 0 1 0 0-6",
+};
+
+export function icon(name, size = 20) {
+  return h("svg", { viewBox: "0 0 24 24", width: size, height: size, class: "ed-icon", "aria-hidden": "true" },
+    h("path", { d: ICONS[name] }));
+}
+
+/** POST to the dev server; resolves with its JSON or throws its error message. */
+export async function request(name, body) {
+  let res;
+  try {
+    res = await fetch(`/__dev-editor/${name}`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    });
+  } catch {
+    throw new Error("The dev server didn't answer. Is it still running?");
+  }
+  const data = await res.json().catch(() => ({ error: "The dev server didn't answer." }));
+  if (!res.ok || data.error) throw new Error(data.error || "Couldn't save.");
+  return data;
+}
+
+export function iconButton(name, label, onClick, extra = {}) {
+  return h("button", { type: "button", class: "ed-icon-btn", "aria-label": label, title: label, onclick: onClick, ...extra }, icon(name, 16));
+}
+
+// One popup at a time: title, optional subtitle and header actions, a body,
+// and Apply / Cancel. Opened next to a point on screen; drag it by its header.
+// Apply keeps the change and stages it in the session; nothing is written to
+// a file until the toolbar's Save.
+export function createPopup(root) {
+  let current = null;
+
+  function close() {
+    current?.el.remove();
+    current = null;
+  }
+
+  function open({ title, subtitle, actions = [], body, at, onApply, onCancel, applyLabel = "Apply", wide = false }) {
+    cancel();
+    const status = h("div", { class: "ed-status", role: "status" });
+    const apply = h("button", { type: "button", class: "ed-btn ed-btn-primary" }, applyLabel);
+    const cancelBtn = h("button", { type: "button", class: "ed-btn" }, onApply ? "Cancel" : "Close");
+    const backBtn = iconButton("back", "Back", () => onBack?.(), { hidden: true });
+    const titleEl = h("div", { class: "ed-popup-title" }, title);
+    const subtitleEl = h("div", { class: "ed-popup-subtitle", hidden: !subtitle }, subtitle ?? "");
+    const header = h("header", { class: "ed-popup-header" },
+      backBtn, h("div", { class: "ed-popup-heading" }, titleEl, subtitleEl),
+      actions, iconButton("x", "Close", () => cancel()));
+    const bodyEl = h("div", { class: "ed-popup-body" }, body);
+    const el = h("div", { class: `ed-popup${wide ? " ed-popup-wide" : ""}`, role: "dialog", "aria-label": title },
+      header, bodyEl,
+      h("footer", { class: "ed-popup-footer" }, status, cancelBtn, onApply ? apply : null));
+    root.append(el);
+    let onBack = null;
+
+    function update({ title: t, subtitle: st, body: b, back = null }) {
+      titleEl.textContent = t;
+      el.setAttribute("aria-label", t);
+      subtitleEl.textContent = st ?? "";
+      subtitleEl.hidden = !st;
+      bodyEl.replaceChildren(...[b].flat(Infinity).filter(Boolean));
+      bodyEl.scrollTop = 0;
+      onBack = back;
+      backBtn.hidden = !back;
+      const r = el.getBoundingClientRect();
+      place(r.left, r.top);
+    }
+    function setStatus(message, kind = "") {
+      status.textContent = message || "";
+      status.dataset.kind = kind;
+    }
+    // editing: it holds a change that isn't applied yet (Apply / Cancel), not a panel whose changes apply as made
+    const me = { el, onCancel, setStatus, update, apply: () => apply.click(), editing: !!onApply };
+    current = me;
+
+    apply.addEventListener("click", async () => {
+      apply.disabled = true;
+      try {
+        await onApply();
+        if (current === me) close();
+      } catch (err) {
+        setStatus(err.message, "error");
+        apply.disabled = false;
+      }
+    });
+    cancelBtn.addEventListener("click", cancel);
+
+    const place = (x, y) => {
+      const r = el.getBoundingClientRect();
+      el.style.left = `${Math.min(Math.max(8, x), innerWidth - r.width - 8)}px`;
+      el.style.top = `${Math.min(Math.max(8, y), innerHeight - r.height - 8)}px`;
+    };
+    place((at?.x ?? innerWidth / 2 - 190) + (at ? 16 : 0), (at?.y ?? 90) - (at ? 20 : 0));
+    header.addEventListener("pointerdown", (e) => {
+      if (e.target.closest("button")) return;
+      const r = el.getBoundingClientRect();
+      const dx = e.clientX - r.left, dy = e.clientY - r.top;
+      const move = (ev) => place(ev.clientX - dx, ev.clientY - dy);
+      const up = () => { removeEventListener("pointermove", move); removeEventListener("pointerup", up); };
+      addEventListener("pointermove", move);
+      addEventListener("pointerup", up);
+    });
+    requestAnimationFrame(() => el.querySelector("textarea, input:not([type=color])")?.focus());
+    return me;
+  }
+
+  function cancel() {
+    if (!current) return;
+    const { onCancel } = current;
+    close();
+    onCancel?.();
+  }
+
+  return { open, cancel, close, isOpen: () => current != null, current: () => current };
+}
+
+// Outline over whatever would be picked, with an optional label
+export function createHighlight(root) {
+  const label = h("span", { class: "ed-highlight-label" });
+  const box = h("div", { class: "ed-highlight", hidden: true }, label);
+  root.append(box);
+  return {
+    show(rect, text = "", kind = "") {
+      box.dataset.kind = kind;
+      Object.assign(box.style, {
+        left: `${rect.left - 2}px`, top: `${rect.top - 2}px`, width: `${rect.width + 4}px`, height: `${rect.height + 4}px`,
+      });
+      label.textContent = text;
+      label.hidden = !text;
+      box.hidden = false;
+    },
+    hide() { box.hidden = true; },
+  };
+}
+
+// Toasts stack at the bottom; at most three show at once
+export function toast(root, message, kind = "") {
+  let stack = root.querySelector(".ed-toasts");
+  if (!stack) root.append(stack = h("div", { class: "ed-toasts" }));
+  const t = h("div", { class: "ed-toast", "data-kind": kind, role: kind === "error" ? "alert" : "status" }, message);
+  stack.append(t);
+  while (stack.children.length > 3) stack.firstChild.remove();
+  setTimeout(() => t.remove(), kind === "error" ? 6000 : 3500);
+}

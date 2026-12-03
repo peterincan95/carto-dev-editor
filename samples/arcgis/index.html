@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title></title>
+  </head>
+  <body>
+    <div class="app">
+      <aside class="panel">
+        <header class="panel-header">
+          <h1 class="title" data-copy="header.title"></h1>
+          <p class="subtitle" data-copy="header.subtitle"></p>
+          <a class="nav-link" href="./scene.html" data-copy="nav.toScene"></a>
+        </header>
+        <p class="intro" data-copy="intro"></p>
+        <section class="legend" aria-labelledby="legend-heading">
+          <h2 id="legend-heading" data-copy="legend.heading"></h2>
+          <h3 data-copy="legend.pointsHeading"></h3>
+          <ul class="legend-groups" id="legend-points"></ul>
+          <h3 data-copy="legend.zonesHeading"></h3>
+          <ul class="legend-breaks" id="legend-zones"></ul>
+        </section>
+        <div class="notice" role="note" data-copy="notice"></div>
+        <div class="controls">
+          <button type="button" class="btn" id="reset" data-copy="controls.reset" data-copy-label="controls.resetLabel"></button>
+          <label class="toggle"><input type="checkbox" id="zones" checked /> <span data-copy="controls.toggleZones"></span></label>
+        </div>
+        <footer class="footer" data-copy="footer"></footer>
+      </aside>
+      <main class="map-wrap">
+        <arcgis-map id="map">
+          <arcgis-zoom slot="top-right"></arcgis-zoom>
+        </arcgis-map>
+      </main>
+    </div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

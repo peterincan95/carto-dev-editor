@@ -1,0 +1,19 @@
+{
+  "name": "carto-dev-editor",
+  "version": "0.1.0",
+  "private": true,
+  "description": "In-app editor for web map projects: edit copy, styles, map symbology and scene settings on the dev server, then save to the source files.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.js",
+    "./vite": "./server/vite.js",
+    "./runtime": "./src/shared/resolve.js"
+  },
+  "files": ["src", "server"],
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "peerDependencies": {
+    "vite": ">=5"
+  }
+}

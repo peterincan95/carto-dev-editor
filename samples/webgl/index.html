@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title></title>
+  </head>
+  <body>
+    <canvas id="scene"></canvas>
+    <div class="card">
+      <h1 data-copy="title"></h1>
+      <p class="subtitle" data-copy="subtitle"></p>
+      <p class="intro" data-copy="intro"></p>
+      <div class="legend">
+        <h2 data-copy="legend.tracks"></h2>
+        <ul id="legend-tracks"></ul>
+        <h2 data-copy="legend.sites"></h2>
+        <ul id="legend-sites"></ul>
+      </div>
+    </div>
+    <div class="readout" aria-live="polite">
+      <span><span data-copy="readout.tracks"></span> <strong id="count-tracks"></strong></span>
+      <span><span data-copy="readout.sites"></span> <strong id="count-sites"></strong></span>
+      <button type="button" class="play" id="play" data-copy-label="controls.playLabel"></button>
+    </div>
+    <p class="help" data-copy="help"></p>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

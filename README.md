@@ -1,0 +1,161 @@
+# carto-dev-editor
+
+An in-app editor for web map projects. While the app runs on the Vite dev server, a toolbar lets you edit the app's copy, CSS, map symbology and scene settings on the page. Edits show live and are staged for the session. **Save** (or Ctrl+S) writes them into the source files. Nothing of the editor reaches a production build.
+
+Status: phase 4 of 6 (Copy, Style, Symbology, Scene and Tunables modes, for WebGL and ArcGIS maps; core, save, undo; sample apps). See [Roadmap](#roadmap).
+
+## Add it to a project
+
+The package is one local copy, linked from each project, so fixes reach every project.
+
+```powershell
+npm install -D ../carto-dev-editor
+```
+
+```js
+// vite.config.js
+import devEditor from "carto-dev-editor/vite";
+
+export default defineConfig({
+  plugins: [
+    devEditor({
+      copy: ["src/strings.js"],   // modules holding the app's copy
+      css: ["src/style.css"],     // stylesheets Style mode may edit
+      config: ["src/config.js"],  // modules whose values Symbology and Tunables may set
+    }),
+  ],
+});
+```
+
+That's all Copy, Style and Tunables need. Symbology needs the app to describe its layers (below). The plugin injects the editor into every page the dev server serves. The editor can only write to the files listed here.
+
+### What the app needs to do
+
+- **Keep copy in the copy modules** as string values in exported objects (`export const STRINGS = { ... }`). Read them at render time (`STRINGS.legend.title`) rather than copying them into other variables at load, so edits show in text the app builds later.
+- **Ignore its own map clicks and hovers while a mode is on**: `document.body.dataset.devEditorMode` is set then (e.g. `"copy"`).
+- **Keep its look in the config modules**, read when drawing, and redraw in one function (`refresh`), so the editor can change a value and call it.
+- **Draw symbol hierarchies with the resolver.** Copy `src/shared/resolve.js` into the app (it has no dependencies, so builds never depend on the editor) and work out each property with `effective([layer, group, cls], "color", { color: "lighten" })`.
+- **Register what only it knows** from a dev-only import, so none of it reaches a build:
+
+  ```js
+  if (import.meta.env.DEV) {
+    import("carto-dev-editor").then(({ editor }) => {
+      editor.register("config", { refresh });          // Tunables: redraw after a change
+      editor.register("symbology", { refresh, pick, layers: [/* see src/modes/symbology.js */] });
+      editor.register("scene", { refresh, fields: [/* see src/modes/scene.js */], camera: { get } });
+    });
+  }
+  ```
+
+## Using the editor
+
+| Key | Action |
+|---|---|
+| Ctrl+S | Save all staged edits |
+| Ctrl+Z / Ctrl+Shift+Z | Undo / redo (works across saves) |
+| Alt (hold) | Use the app normally while a mode is on |
+| Esc | Close the popup, then turn the mode off |
+| Ctrl+Shift+E | Hide or show the whole editor |
+
+Drag the toolbar by its grip; it remembers where you put it. The list button shows staged edits before you save. Reloading with unsaved edits asks first.
+
+### Copy mode
+
+- Click text, or an element whose `title`, `aria-label`, `placeholder` or `alt` is copy. The popup shows each string with its key (`STRINGS.legend.heading`).
+- Text from data or code is greyed out while the mode is on, and can't be edited.
+- When the same text is in more than one string, the popup lists them all, and you choose which ones change.
+- **All copy** (in the hint bar) lists every string, searchable, including ones not on screen (errors, notices, the page title).
+
+### Style mode
+
+- Click any element. The popup shows its parents as a breadcrumb (click one to edit it instead), then every rule in the listed stylesheets that matches it, as editable CSS, in source order.
+- Rules that only apply in a state (`:hover`, `:focus`, `::before`...) or in a media query that isn't on right now are included and tagged.
+- **Inherited** (collapsed) lists rules on the element's parents that set inherited properties (colour, font, line height...). Open one to edit it.
+- Click a `--variable` to see where it's defined and edit its value there. Each colour has a swatch: click it to pick another (the format and transparency are kept).
+- **+** starts a new rule with a suggested selector. It's added at the end of the stylesheet when saved.
+- Saving writes each rule's body into its stylesheet, with the rule's indent, and keeps comments.
+
+### Symbology mode
+
+- Opens the layer tree: every layer and its levels (layer → group → class, as deep as the config goes), with swatches and an **own** count where a level sets its own values. Click a feature on the map to jump to its class (the app's `pick`). The map still pans and zooms.
+- A level's property can **inherit** the level above's value, **derive** it (a lighter or darker colour, a scaled size), or set its **own**. Editing a level changes everything below it that inherits or derives.
+- Each finished change (slider released, colour picked) applies live and is one undo step. Saving writes into the config file, adding or removing keys as needed.
+
+The registration format is documented at the top of `src/modes/symbology.js`, and the WebGL sample (`samples/webgl/src/main.js`) is a worked example, with a three-level track hierarchy and picking for lines and points.
+
+**ArcGIS maps.** Register the `view`, and give each layer entry its ArcGIS `layer` and a `nodeFor(attributes)` that returns the config object a feature is drawn from. Clicks are then hit-tested, with no `pick` to write. Fields the hit doesn't carry are fetched once per feature. See `samples/arcgis/src/symbology.js`.
+
+**Other layers (live only).** Layers on an ArcGIS view that no entry covers are read from their renderers (unique values with or without groups, class breaks, simple) and listed under their own heading, with colour, opacity, size and outline controls. There's no config behind them, so their edits apply live but aren't staged or saved, and the next app redraw replaces them. **Copy renderer JSON** keeps a result. Clicking one of their features opens its class.
+
+### Scene mode
+
+- The map or scene as a whole: basemap, lighting, time of day, shadows, atmosphere, weather, fog, background. The app lists the config values that belong here, with optional headings, and they're left out of Tunables.
+- A `basemap` field lists the common ArcGIS basemaps (a custom value in config stays selectable). A `datetime` field has a date and an hour-of-day slider (UTC) and stores an ISO string, for sun position.
+- **Use current view** writes the camera the app reports (`camera.get()`, e.g. centre and zoom, or position, heading and tilt) into config, as one undo step.
+
+### Tunables mode
+
+- Every simple value in the config modules as a control, grouped as the config objects nest. Groups fold away and remember it. Search finds a value by name, key or comment. Objects Symbology covers are left out.
+- Labels come from keys (`sunAzimuth` → "Sun azimuth"), hints from the comment beside or above a key, and a short comment line above a key (`// Scene`) heads a section. A hex string gets a colour picker. A number gets a slider whose range is guessed from its key, value and comment (opacity 0–1, azimuth 0–360°...).
+- The app can refine fields or hide them: `editor.register("config", { refresh, fields: { "CONFIG.dataPath": false, "CONFIG.blendMode": { type: "select", options: [...] } } })`.
+
+### Saving safely
+
+Each staged edit remembers the value it replaced. If the file changed since the page loaded it (for example, Claude edited it), that edit is refused instead of overwriting the change. Reload and edit again. A file the editor writes doesn't reload the page. Changes from anyone else reload as usual.
+
+## Layout
+
+```
+server/vite.js       Vite plugin: injects the editor, serves /__dev-editor/save, skips reloads for its own writes
+server/handlers.js   applies a batch of edits to the listed files
+server/js-source.js  finds and rewrites values in JS source by path, keeping formatting and comments
+src/index.js         startEditor(), the registry, the toolbar and shortcuts
+src/session.js       staged edits, undo/redo, save
+src/ui.js            popup, highlight, toasts, icons
+src/styles.css       the editor's look (inside a shadow root, so it and the app can't restyle each other)
+src/modes/copy.js    Copy mode
+src/modes/style.js   Style mode
+src/modes/symbology.js  Symbology mode (and its registration format)
+src/modes/tunables.js   Tunables mode
+src/config.js        config access and field controls shared by Symbology and Tunables
+src/shared/resolve.js   the symbol hierarchy resolver: apps copy this file
+src/colors.js        colour swatches for CSS text
+src/shared/selector.js  selector normalisation shared by the page and the server
+server/css-source.js finds and rewrites style rules by selector and occurrence
+src/modes/scene.js   Scene mode (and its registration format)
+src/arcgis.js        ArcGIS hit-test picking and renderer reading for Symbology
+samples/arcgis       ArcGIS sample: 2D map (index.html) and 3D scene (scene.html), unique-value groups + class breaks
+samples/webgl        three.js sample (terrain, fat lines, point classes, lighting)
+test/                node --test
+```
+
+## Samples
+
+```powershell
+npm --prefix samples install
+```
+
+```powershell
+npm --prefix samples run arcgis
+```
+
+```powershell
+npm --prefix samples run webgl
+```
+
+ArcGIS runs on port 5181 (the 3D scene is at /scene.html), WebGL on 5182. In the ArcGIS sample the places layer is registered and the zones layer is left unregistered on purpose, to show live-only reading. The places and data in both are made up.
+
+## Tests
+
+```powershell
+npm test
+```
+
+## Roadmap
+
+1. ~~Core: toolbar, session, save, undo, Copy mode, sample apps~~
+2. ~~Style mode: pick an element, edit the stylesheet rules that style it~~
+3. ~~Symbology and tunables for WebGL maps, with a symbol hierarchy (inherit, override, derive)~~
+4. ~~ArcGIS adapter (read renderers automatically) and a map/scene settings mode (basemap, lighting)~~
+5. A Claude skill and CLAUDE.md rules for adding the editor to new projects and growing it with features
+6. Prompting Claude from the editor: proofread a block, request changes to one element
