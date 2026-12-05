@@ -8,7 +8,9 @@
 //     config: ["src/config.js"],    // modules whose values the map/scene/tunable modes may set
 //   })]
 //
-// It does three things:
+// It does four things:
+// - before the app starts, has the config modules record which values the
+//   app reads (src/track.js), so Global settings shows only what this page uses;
 // - injects the editor into every page the dev server serves, with the copy
 //   and config modules already loaded (the same module instances the app uses, so edits
 //   show in the app's own objects too);
@@ -23,6 +25,7 @@ import { createHandlers } from "./handlers.js";
 
 const PKG = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const VIRTUAL = "virtual:carto-dev-editor";
+const TRACK = "virtual:carto-dev-editor-track";
 const ROUTE = "/__dev-editor/";
 const slash = (p) => p.replace(/\\/g, "/");
 
@@ -59,18 +62,27 @@ export default function devEditor(options = {}) {
     configResolved(config) { root = config.root; },
 
     resolveId(id) {
-      if (id === VIRTUAL || id === `/@id/${VIRTUAL}`) return `\0${VIRTUAL}`;
+      for (const v of [VIRTUAL, TRACK]) if (id === v || id === `/@id/${v}`) return `\0${v}`;
       return null;
     },
     load(id) {
-      if (id !== `\0${VIRTUAL}`) return null;
       const mods = (list, prefix) => list.map((f, i) => ({ f: slash(f), name: `${prefix}${i}` }));
+      const imp = ({ f, name }) => `import * as ${name} from ${JSON.stringify(`/${f.replace(/^\.?\//, "")}`)};`;
+      if (id === `\0${TRACK}`) {
+        const config = mods(opts.config, "config");
+        return [
+          `import { trackConfig } from ${JSON.stringify(slash(path.join(PKG, "src/track.js")))};`,
+          ...config.map(imp),
+          `trackConfig([${config.map(({ f, name }) => `{ file: ${JSON.stringify(f)}, module: ${name} }`).join(", ")}]);`,
+        ].join("\n");
+      }
+      if (id !== `\0${VIRTUAL}`) return null;
       const copy = mods(opts.copy, "copy");
       const config = mods(opts.config, "config");
       const list = (items) => `[${items.map(({ f, name }) => `{ file: ${JSON.stringify(f)}, module: ${name} }`).join(", ")}]`;
       return [
         `import { startEditor } from ${JSON.stringify(slash(path.join(PKG, "src/index.js")))};`,
-        ...[...copy, ...config].map(({ f, name }) => `import * as ${name} from ${JSON.stringify(`/${f.replace(/^\.?\//, "")}`)};`),
+        ...[...copy, ...config].map(imp),
         "startEditor({",
         `  copy: ${list(copy)},`,
         `  config: ${list(config)},`,
@@ -79,7 +91,11 @@ export default function devEditor(options = {}) {
       ].join("\n");
     },
     transformIndexHtml() {
-      return [{ tag: "script", attrs: { type: "module", src: `/@id/${VIRTUAL}` }, injectTo: "body" }];
+      return [
+        // First of all scripts, so it runs before the app (module scripts run in document order)
+        { tag: "script", attrs: { type: "module", src: `/@id/${TRACK}` }, injectTo: "head-prepend" },
+        { tag: "script", attrs: { type: "module", src: `/@id/${VIRTUAL}` }, injectTo: "body" },
+      ];
     },
 
     configureServer(server) {

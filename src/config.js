@@ -1,4 +1,4 @@
-// Shared by the modes that edit config values (Symbology, Tunables): finding
+// Shared by the modes that edit config values (Symbology, Global settings): finding
 // a config object's file and path, reading and writing values by path,
 // staging a change in the session, and the field controls.
 import { h, request } from "./ui.js";
@@ -59,7 +59,7 @@ export function createConfigAccess(ui) {
 
   // Redraw the app: every registration with a refresh()
   function refreshApp() {
-    const fns = new Set(["config", "symbology", "scene"].map((k) => ui.registry.get(k)?.refresh).filter(Boolean));
+    const fns = new Set(["settings", "symbology"].map((k) => ui.registry.get(k)?.refresh).filter(Boolean));
     fns.forEach((fn) => { try { fn(); } catch (err) { console.error("[dev-editor] refresh failed", err); } });
   }
 

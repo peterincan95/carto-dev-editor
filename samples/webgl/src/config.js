@@ -2,15 +2,19 @@
 export const CONFIG = {
   // Scene
   backgroundColor: "#15191d",
-  fogColor: "#15191d",
-  fogDensity: 0.018,
+  terrainColor: "#5d6a72",
+  verticalExaggeration: 1.6,
+
+  // Light
   sunColor: "#fff1dc",
   sunIntensity: 2.2,
   sunAzimuth: 135,          // degrees from north
   sunElevation: 35,         // degrees above the horizon
   ambientIntensity: 0.35,
-  terrainColor: "#5d6a72",
-  verticalExaggeration: 1.6,
+
+  // Fog
+  fogColor: "#15191d",
+  fogDensity: 0.018,
 
   // Start camera
   camera: {

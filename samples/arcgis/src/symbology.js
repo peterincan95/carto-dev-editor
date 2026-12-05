@@ -43,29 +43,55 @@ export function pointRenderer() {
   };
 }
 
+/** Every zone class with the values it draws with */
+export function zoneClasses() {
+  const z = CONFIG.zones;
+  return z.classes.map((c, i) => {
+    const v = (prop) => effective([z, c], prop);
+    return { cls: c, label: STRINGS.legend.zoneBreaks[i], color: v("color"), opacity: v("opacity"), outlineColor: v("outlineColor"), outlineWidth: v("outlineWidth") };
+  });
+}
+
 export function zoneRenderer() {
-  const b = CONFIG.zoneBreaks;
   return {
     type: "class-breaks",
     field: "value",
-    classBreakInfos: CONFIG.zoneColors.map((color, i) => ({
-      minValue: b[i],
-      maxValue: b[i + 1],
-      label: STRINGS.legend.zoneBreaks[i],
+    classBreakInfos: zoneClasses().map((k) => ({
+      minValue: k.cls.min,
+      maxValue: k.cls.max,
+      label: k.label,
       symbol: {
         type: "simple-fill",
-        color: [...hexRgb(color), CONFIG.zoneOpacity],
-        outline: { color: CONFIG.zoneOutlineColor, width: CONFIG.zoneOutlineWidth },
+        color: [...hexRgb(k.color), k.opacity],
+        outline: { color: k.outlineColor, width: k.outlineWidth },
       },
     })),
   };
 }
 
-/**
- * The places layer as the dev editor's Symbology mode sees it. The zones layer
- * is left unregistered on purpose: the editor reads it from its renderer.
- */
-export function editorLayers(pointsLayer) {
+/** The layers as the dev editor's Symbology mode sees them (zonesLayer is optional: the 3D scene has none) */
+export function editorLayers(pointsLayer, zonesLayer) {
+  const zones = {
+    id: "zones",
+    label: STRINGS.legend.zonesHeading,
+    node: CONFIG.zones,
+    layer: zonesLayer,
+    nodeFor: (a) => CONFIG.zones.classes.find((c) => a.value >= c.min && a.value <= c.max),
+    props: {
+      color: { type: "color" },
+      opacity: { type: "opacity" },
+      outlineColor: { type: "color" },
+      outlineWidth: { type: "number", min: 0, max: 4, step: 0.25, unit: "px" },
+      min: { type: "number", min: 0, max: 100, step: 1, unit: "%" },
+      max: { type: "number", min: 0, max: 100, step: 1, unit: "%" },
+    },
+    own: ["opacity", "outlineColor", "outlineWidth"],
+    children: {
+      key: "classes",
+      label: (c, i) => STRINGS.legend.zoneBreaks[i],
+      own: ["color", "min", "max", "opacity", "outlineColor", "outlineWidth"],
+    },
+  };
   return [{
     id: "points",
     label: STRINGS.legend.pointsHeading,
@@ -91,5 +117,5 @@ export function editorLayers(pointsLayer) {
         own: ["color", "size", "opacity", "outlineColor", "outlineWidth"],
       },
     },
-  }];
+  }, ...(zonesLayer ? [zones] : [])];
 }

@@ -1,8 +1,8 @@
 # carto-dev-editor
 
-An in-app editor for web map projects. While the app runs on the Vite dev server, a toolbar lets you edit the app's copy, CSS, map symbology and scene settings on the page. Edits show live and are staged for the session. **Save** (or Ctrl+S) writes them into the source files. Nothing of the editor reaches a production build.
+An in-app editor for web map projects. While the app runs on the Vite dev server, a toolbar lets you edit the app's copy, CSS, map symbology and global settings on the page. Edits show live and are staged for the session. **Save** (or Ctrl+S) writes them into the source files. Nothing of the editor reaches a production build.
 
-Status: phase 4 of 6 (Copy, Style, Symbology, Scene and Tunables modes, for WebGL and ArcGIS maps; core, save, undo; sample apps). See [Roadmap](#roadmap).
+Status: phase 4 of 6 (Copy, Style, Symbology and Global settings modes, for WebGL and ArcGIS maps; core, save, undo; sample apps). See [Roadmap](#roadmap).
 
 ## Add it to a project
 
@@ -21,13 +21,13 @@ export default defineConfig({
     devEditor({
       copy: ["src/strings.js"],   // modules holding the app's copy
       css: ["src/style.css"],     // stylesheets Style mode may edit
-      config: ["src/config.js"],  // modules whose values Symbology and Tunables may set
+      config: ["src/config.js"],  // modules whose values Symbology and Global settings may set
     }),
   ],
 });
 ```
 
-That's all Copy, Style and Tunables need. Symbology needs the app to describe its layers (below). The plugin injects the editor into every page the dev server serves. The editor can only write to the files listed here.
+That's all Copy, Style and Global settings need. Symbology needs the app to describe its layers (below). The plugin injects the editor into every page the dev server serves. The editor can only write to the files listed here.
 
 ### What the app needs to do
 
@@ -40,9 +40,8 @@ That's all Copy, Style and Tunables need. Symbology needs the app to describe it
   ```js
   if (import.meta.env.DEV) {
     import("carto-dev-editor").then(({ editor }) => {
-      editor.register("config", { refresh });          // Tunables: redraw after a change
       editor.register("symbology", { refresh, pick, layers: [/* see src/modes/symbology.js */] });
-      editor.register("scene", { refresh, fields: [/* see src/modes/scene.js */], camera: { get } });
+      editor.register("settings", { refresh, fields: {/* optional */}, camera: { get } });   // see src/modes/settings.js
     });
   }
   ```
@@ -87,17 +86,25 @@ The registration format is documented at the top of `src/modes/symbology.js`, an
 
 **Other layers (live only).** Layers on an ArcGIS view that no entry covers are read from their renderers (unique values with or without groups, class breaks, simple) and listed under their own heading, with colour, opacity, size and outline controls. There's no config behind them, so their edits apply live but aren't staged or saved, and the next app redraw replaces them. **Copy renderer JSON** keeps a result. Clicking one of their features opens its class.
 
-### Scene mode
+### Global settings mode
 
-- The map or scene as a whole: basemap, lighting, time of day, shadows, atmosphere, weather, fog, background. The app lists the config values that belong here, with optional headings, and they're left out of Tunables.
-- A `basemap` field lists the common ArcGIS basemaps (a custom value in config stays selectable). A `datetime` field has a date and an hour-of-day slider (UTC) and stores an ISO string, for sun position.
-- **Use current view** writes the camera the app reports (`camera.get()`, e.g. centre and zoom, or position, heading and tilt) into config, as one undo step.
+Everything in the config modules that isn't a layer's symbology: basemap, lighting, time of day, atmosphere, weather, fog, background, camera, timing.
 
-### Tunables mode
+- **Groups come from the config file.** Each nested object is a group, and so is each section a short comment line starts (`// Lighting`). Every group folds away and remembers it. Search finds a value by name, key, comment or group.
+- **Only what this page uses.** Before the app starts, the editor has the config objects record which values the app's own code reads (`src/track.js`). Values the page hasn't read go in a closed group at the end, **Not read by this page yet**: usually settings for another page or a removed feature. A value read only in a code path that hasn't run yet (a paused animation, one weather type) moves up once it has. A field's tooltip says where the app read it (`src/main.js:93`).
+- **Controls come from the value, key and comment.** A hex string gets a colour picker. A number gets a slider whose range is guessed from its key, value and comment (opacity 0–1, azimuth 0–360°...). A key named `basemap` lists the common ArcGIS basemaps (a custom value stays selectable). An ISO date-time string gets a date and an hour-of-day slider (UTC), for sun position. A comment that lists words including the value (`// sun or virtual`) makes those words a select. Labels come from keys (`sunAzimuth` → "Sun azimuth"), hints from comments.
+- **Use current view** writes the camera the app reports into config, as one undo step.
+- Objects Symbology covers are left out.
 
-- Every simple value in the config modules as a control, grouped as the config objects nest. Groups fold away and remember it. Search finds a value by name, key or comment. Objects Symbology covers are left out.
-- Labels come from keys (`sunAzimuth` → "Sun azimuth"), hints from the comment beside or above a key, and a short comment line above a key (`// Scene`) heads a section. A hex string gets a colour picker. A number gets a slider whose range is guessed from its key, value and comment (opacity 0–1, azimuth 0–360°...).
-- The app can refine fields or hide them: `editor.register("config", { refresh, fields: { "CONFIG.dataPath": false, "CONFIG.blendMode": { type: "select", options: [...] } } })`.
+The app refines or hides fields and offers the camera (format at the top of `src/modes/settings.js`):
+
+```js
+editor.register("settings", {
+  refresh,
+  fields: { "CONFIG.sunIntensity": { min: 0, max: 6 }, "CONFIG.dataPath": false },
+  camera: { label: "Start view", get: () => ({ "CONFIG.center": [x, y], "CONFIG.zoom": 11 }) },
+});
+```
 
 ### Saving safely
 
@@ -116,13 +123,13 @@ src/styles.css       the editor's look (inside a shadow root, so it and the app 
 src/modes/copy.js    Copy mode
 src/modes/style.js   Style mode
 src/modes/symbology.js  Symbology mode (and its registration format)
-src/modes/tunables.js   Tunables mode
-src/config.js        config access and field controls shared by Symbology and Tunables
+src/modes/settings.js   Global settings mode (and its registration format)
+src/config.js        config access and field controls shared by Symbology and Global settings
+src/track.js         records which config values the page reads (loaded before the app)
 src/shared/resolve.js   the symbol hierarchy resolver: apps copy this file
 src/colors.js        colour swatches for CSS text
 src/shared/selector.js  selector normalisation shared by the page and the server
 server/css-source.js finds and rewrites style rules by selector and occurrence
-src/modes/scene.js   Scene mode (and its registration format)
 src/arcgis.js        ArcGIS hit-test picking and renderer reading for Symbology
 samples/arcgis       ArcGIS sample: 2D map (index.html) and 3D scene (scene.html), unique-value groups + class breaks
 samples/webgl        three.js sample (terrain, fat lines, point classes, lighting)
@@ -143,7 +150,7 @@ npm --prefix samples run arcgis
 npm --prefix samples run webgl
 ```
 
-ArcGIS runs on port 5181 (the 3D scene is at /scene.html), WebGL on 5182. In the ArcGIS sample the places layer is registered and the zones layer is left unregistered on purpose, to show live-only reading. The places and data in both are made up.
+ArcGIS runs on port 5181 (the 3D scene is at /scene.html), WebGL on 5182. The places and data in both are made up.
 
 ## Tests
 

@@ -7,7 +7,7 @@ import Graphic from "@arcgis/core/Graphic.js";
 import { STRINGS } from "./strings.js";
 import { CONFIG } from "./config.js";
 import { makePoints, makeZones } from "./data.js";
-import { pointClasses, pointRenderer, zoneRenderer, editorLayers } from "./symbology.js";
+import { pointClasses, pointRenderer, zoneClasses, zoneRenderer, editorLayers } from "./symbology.js";
 
 // ---------------------------------------------------------------- copy
 
@@ -38,11 +38,11 @@ function renderLegend() {
     return li;
   }));
   const zones = document.getElementById("legend-zones");
-  zones.replaceChildren(...CONFIG.zoneColors.map((color, i) => {
+  zones.replaceChildren(...zoneClasses().map((k) => {
     const item = document.createElement("li");
     item.innerHTML = `<span class="swatch"></span><span></span>`;
-    item.firstChild.style.background = color;
-    item.lastChild.textContent = STRINGS.legend.zoneBreaks[i];
+    item.firstChild.style.background = k.color;
+    item.lastChild.textContent = k.label;
     return item;
   }));
 }
@@ -101,11 +101,9 @@ function refreshScene() {
 // The dev editor (dev server only: none of this reaches a build)
 if (import.meta.env.DEV) {
   import("carto-dev-editor").then(({ editor }) => {
-    editor.register("config", { refresh: refreshSymbology });
-    editor.register("symbology", { refresh: refreshSymbology, view: mapEl.view, layers: editorLayers(pointsLayer) });
-    editor.register("scene", {
+    editor.register("symbology", { refresh: refreshSymbology, view: mapEl.view, layers: editorLayers(pointsLayer, zonesLayer) });
+    editor.register("settings", {
       refresh: refreshScene,
-      fields: [{ path: "CONFIG.basemap", type: "basemap" }],
       camera: {
         label: "Start view",
         get: () => ({

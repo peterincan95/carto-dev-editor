@@ -19,23 +19,33 @@ export const CONFIG = {
     ],
   },
 
-  // Zones: a grid of cells shaded by value (class breaks)
-  zoneBreaks: [0, 25, 50, 75, 100],
-  zoneColors: ["#f1eef6", "#bdc9e1", "#74a9cf", "#0570b0"],
-  zoneOpacity: 0.45,
-  zoneOutlineColor: "#ffffff",
-  zoneOutlineWidth: 0.5,
+  // Zones: a grid of cells shaded by canopy cover (class breaks, in %)
+  zones: {
+    opacity: 0.45,
+    outlineColor: "#ffffff",
+    outlineWidth: 0.5,    // px
+    classes: [
+      { min: 0, max: 25, color: "#f1eef6" },
+      { min: 25, max: 50, color: "#bdc9e1" },
+      { min: 50, max: 75, color: "#74a9cf" },
+      { min: 75, max: 100, color: "#0570b0" },
+    ],
+  },
 
   // 3D scene (scene.html)
   scene: {
     basemap: "topo-vector",
     camera: { position: [-122.68, 45.33, 9000], heading: 10, tilt: 70 },
+    pointHeight: 120,                 // metres above the ground
+
+    // Lighting
     lighting: "sun",                  // sun or virtual
     date: "2026-06-21T19:00:00Z",     // sun position
     shadows: true,
+
+    // Atmosphere
     atmosphere: true,
     weather: "sunny",                 // sunny, cloudy, rainy, snowy or foggy
     cloudCover: 0.3,                  // 0–1, for cloudy, rainy and snowy weather
-    pointHeight: 120,                 // metres above the ground
   },
 };

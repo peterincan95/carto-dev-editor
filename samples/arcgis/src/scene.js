@@ -82,23 +82,13 @@ function refreshScene() {
 // The dev editor (dev server only: none of this reaches a build)
 if (import.meta.env.DEV) {
   import("carto-dev-editor").then(({ editor }) => {
-    editor.register("config", { refresh: refreshSymbology });
     editor.register("symbology", { refresh: refreshSymbology, view: sceneEl.view, layers: editorLayers(pointsLayer) });
-    editor.register("scene", {
+    editor.register("settings", {
       refresh: refreshScene,
-      fields: [
-        { path: "CONFIG.scene.basemap", type: "basemap" },
-        { heading: "Lighting" },
-        { path: "CONFIG.scene.lighting", type: "select", options: ["sun", "virtual"] },
-        { path: "CONFIG.scene.date", type: "datetime", label: "Sun date and time" },
-        { path: "CONFIG.scene.shadows" },
-        { heading: "Atmosphere" },
-        { path: "CONFIG.scene.atmosphere" },
-        { path: "CONFIG.scene.weather", type: "select", options: ["sunny", "cloudy", "rainy", "snowy", "foggy"] },
-        { path: "CONFIG.scene.cloudCover", type: "opacity" },
-        { heading: "Data" },
-        { path: "CONFIG.scene.pointHeight", min: 0, max: 1000, step: 10, unit: "m" },
-      ],
+      fields: {
+        "CONFIG.scene.date": { label: "Sun date and time" },
+        "CONFIG.scene.pointHeight": { min: 0, max: 1000, step: 10, unit: "m" },
+      },
       camera: {
         label: "Start camera",
         get: () => {

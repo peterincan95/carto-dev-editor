@@ -250,23 +250,15 @@ function pick(event) {
 
 if (import.meta.env.DEV) {
   import("carto-dev-editor").then(({ editor }) => {
-    editor.register("config", { refresh: refreshAll });
-    editor.register("scene", {
+    editor.register("settings", {
       refresh: refreshAll,
-      fields: [
-        { path: "CONFIG.backgroundColor" },
-        { path: "CONFIG.terrainColor" },
-        { path: "CONFIG.verticalExaggeration", min: 0, max: 4, step: 0.1, unit: "×" },
-        { heading: "Light" },
-        { path: "CONFIG.sunColor" },
-        { path: "CONFIG.sunIntensity", min: 0, max: 6, step: 0.1 },
-        { path: "CONFIG.sunAzimuth" },
-        { path: "CONFIG.sunElevation", min: 0, max: 90 },
-        { path: "CONFIG.ambientIntensity", min: 0, max: 2, step: 0.05 },
-        { heading: "Fog" },
-        { path: "CONFIG.fogColor" },
-        { path: "CONFIG.fogDensity", min: 0, max: 0.08, step: 0.001 },
-      ],
+      fields: {
+        "CONFIG.verticalExaggeration": { min: 0, max: 4, step: 0.1, unit: "×" },
+        "CONFIG.sunIntensity": { min: 0, max: 6, step: 0.1 },
+        "CONFIG.sunElevation": { min: 0, max: 90 },
+        "CONFIG.ambientIntensity": { min: 0, max: 2, step: 0.05 },
+        "CONFIG.fogDensity": { min: 0, max: 0.08, step: 0.001 },
+      },
       camera: {
         label: "Start camera",
         get: () => {

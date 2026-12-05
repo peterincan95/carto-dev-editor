@@ -446,7 +446,7 @@ select.ed-input { padding: 4px 6px; }
 .ed-field[data-state="inherit"] .ed-field-label, .ed-field[data-state="derive"] .ed-field-label { color: var(--ed-muted); }
 .ed-derive { display: flex; flex-direction: column; gap: 2px; padding-left: 8px; border-left: 2px solid var(--ed-signal); }
 
-/* Tunables: folding groups of label + control rows */
+/* Global settings: folding groups of label + control rows */
 .ed-group { border-top: 1px solid var(--ed-border); padding-top: 6px; }
 .ed-group summary {
   cursor: pointer;
@@ -456,6 +456,7 @@ select.ed-input { padding: 4px 6px; }
 }
 .ed-group summary:hover { color: #fff; }
 .ed-group[open] summary { margin-bottom: 6px; }
+.ed-group[data-muted] > summary { color: var(--ed-muted); font-weight: 400; }
 .ed-tune {
   display: grid;
   grid-template-columns: minmax(120px, 38%) 1fr;
