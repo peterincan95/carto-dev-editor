@@ -308,6 +308,7 @@ export function startEditor(options = {}) {
     }
     if (e.key !== "Escape" || !active) return;
     if (inEditor(e) && e.composedPath()[0]?.matches?.("input[type=color]")) return;
+    if (inEditor(e) && e.composedPath()[0]?.closest?.(".ed-rich-link")) return;   // closes just the link row
     if (ui.popup.isOpen()) ui.popup.cancel();
     else setMode(null);
   }, true);

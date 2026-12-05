@@ -22,16 +22,18 @@ export default defineConfig({
       copy: ["src/strings.js"],   // modules holding the app's copy
       css: ["src/style.css"],     // stylesheets Style mode may edit
       config: ["src/config.js"],  // modules whose values Symbology and Global settings may set
+      // fonts: { dir: "src/fonts", sheet: "src/fonts.css" },   // where installed Google Fonts go (these are the defaults)
     }),
   ],
 });
 ```
 
-That's all Copy, Style and Global settings need. Symbology needs the app to describe its layers (below). The plugin injects the editor into every page the dev server serves. The editor can only write to the files listed here.
+That's all Copy, Style and Global settings need. Symbology needs the app to describe its layers (below). The plugin injects the editor into every page the dev server serves. The editor can only write to the files listed here, plus the fonts folder and stylesheet when you install a Google Font.
 
 ### What the app needs to do
 
 - **Keep copy in the copy modules** as string values in exported objects (`export const STRINGS = { ... }`). Read them at render time (`STRINGS.legend.title`) rather than copying them into other variables at load, so edits show in text the app builds later.
+- **Render longer copy as rich text.** Copy `src/shared/rich.js` into the app, mark the element `data-rich`, and show the string with `setRich(el, value)` (it keeps only the allowed tags). Copy mode then gives that string the rich editor. Put strings that may hold paragraphs or lists in a block element (a `div`, not a `p`).
 - **Ignore its own map clicks and hovers while a mode is on**: `document.body.dataset.devEditorMode` is set then (e.g. `"copy"`).
 - **Keep its look in the config modules**, read when drawing, and redraw in one function (`refresh`), so the editor can change a value and call it.
 - **Draw symbol hierarchies with the resolver.** Copy `src/shared/resolve.js` into the app (it has no dependencies, so builds never depend on the editor) and work out each property with `effective([layer, group, cls], "color", { color: "lighten" })`.
@@ -64,6 +66,7 @@ Drag the toolbar by its grip; it remembers where you put it. The list button sho
 - Text from data or code is greyed out while the mode is on, and can't be edited.
 - When the same text is in more than one string, the popup lists them all, and you choose which ones change.
 - **All copy** (in the hint bar) lists every string, searchable, including ones not on screen (errors, notices, the page title).
+- **Rich text.** A string the app shows in a `data-rich` element opens in a rich editor: bold, italic, superscript, subscript, links (Ctrl+K), bullet and numbered lists, paragraphs (Enter) and line breaks (Shift+Enter), clear formatting, and an HTML view. It's saved as a little HTML in the string (`<strong>`, `<em>`, `<a href>`, `<br>`, `<p>`, `<ul>`, `<ol>`, `<li>`, `<sup>`, `<sub>`; anything else is removed, as are unsafe links). Pasting keeps only those tags. Other strings (labels, titles, attributes) stay plain text.
 
 ### Style mode
 
@@ -71,6 +74,8 @@ Drag the toolbar by its grip; it remembers where you put it. The list button sho
 - Rules that only apply in a state (`:hover`, `:focus`, `::before`...) or in a media query that isn't on right now are included and tagged.
 - **Inherited** (collapsed) lists rules on the element's parents that set inherited properties (colour, font, line height...). Open one to edit it.
 - Click a `--variable` to see where it's defined and edit its value there. Each colour has a swatch: click it to pick another (the format and transparency are kept).
+- **Fonts.** A `font-family` (or a `--*font*` variable) gets a fonts button that shows the stack. Click a font to put it first, or × to drop it. Search the fonts already in the project, system fonts and all of Google Fonts (filter by category); click one to put it first or **+** to add it as a fallback. The page previews the change at once (Google Fonts are previewed from Google).
+- **Installing a Google Font** self-hosts it: choose weights and scripts, and the editor downloads the woff2 files into `src/fonts/<family>/`, writes their `@font-face` rules into `src/fonts.css`, and adds `@import "./fonts.css";` to the first stylesheet in `css`. Once installed, the app loads nothing from Google. Installing a family again replaces its files and rules. The Google Fonts list comes from fonts.google.com (no API key) and is cached for a week in `node_modules/.cache`.
 - **+** starts a new rule with a suggested selector. It's added at the end of the stylesheet when saved.
 - Saving writes each rule's body into its stylesheet, with the rule's indent, and keeps comments.
 
@@ -127,7 +132,11 @@ src/modes/settings.js   Global settings mode (and its registration format)
 src/config.js        config access and field controls shared by Symbology and Global settings
 src/track.js         records which config values the page reads (loaded before the app)
 src/shared/resolve.js   the symbol hierarchy resolver: apps copy this file
+src/shared/rich.js   rich copy: sanitize and render a string's HTML; apps copy this file
+src/rich-editor.js   the rich text field Copy mode uses
 src/colors.js        colour swatches for CSS text
+src/fonts.js         the font stack picker and Google Fonts search for Style mode
+server/fonts.js      the Google Fonts list, and installing a family self-hosted
 src/shared/selector.js  selector normalisation shared by the page and the server
 server/css-source.js finds and rewrites style rules by selector and occurrence
 src/arcgis.js        ArcGIS hit-test picking and renderer reading for Symbology

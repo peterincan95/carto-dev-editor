@@ -45,7 +45,9 @@ test("keeps quote style and comment column", () => {
   assert.match(out, /title: "Lorem",\s{16}\/\/ page heading/);
   assert.equal(out.indexOf("title: \"Lorem\",          ") >= 0, true);
   const out2 = setValue(SRC, ["STRINGS", "legend", "heading"], "It's");
-  assert.match(out2, /heading: 'It\\'s',/);
+  assert.match(out2, /heading: "It's",/);   // the other quote, rather than escaping
+  const out2b = setValue(SRC, ["STRINGS", "legend", "heading"], "Plain");
+  assert.match(out2b, /heading: 'Plain',/);   // otherwise the literal's own quote
   const out3 = setValue(SRC, ["STRINGS", "legend", "items", 2], "3");
   assert.match(out3, /`3`\]/);
 });
@@ -121,4 +123,15 @@ test("short comments above keys head sections", async () => {
   assert.equal(sections["CONFIG.background"], "Scene");
   assert.equal(comments["CONFIG.background"], undefined);
   assert.equal(comments["CONFIG.sun"], "Sun direction, in degrees");
+});
+
+test("a string with attribute quotes switches quote style instead of escaping", () => {
+  const src = `export const S = { intro: "Plain", note: 'It\'s here' };\n`;
+  let out = setValue(src, ["S", "intro"], 'See <a href="https://example.com">this</a>');
+  assert.match(out, /intro: 'See <a href="https:\/\/example.com">this<\/a>'/);
+  out = setValue(src, ["S", "note"], "It's <strong>here</strong>");
+  assert.match(out, /note: "It's <strong>here<\/strong>"/);
+  // Both quotes: keep the style and escape
+  out = setValue(src, ["S", "intro"], `It's <a href="x">y</a>`);
+  assert.match(out, /intro: "It's <a href=\\"x\\">y<\/a>"/);
 });

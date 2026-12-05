@@ -242,7 +242,10 @@ export function serialize(value, like = "") {
 }
 
 function quoteLike(text, like) {
-  const q = /^['"`]/.test(like) ? like[0] : '"';
+  let q = /^['"`]/.test(like) ? like[0] : '"';
+  // Rich copy holds attribute quotes (href="..."): use the other quote rather than escape them all
+  if (q === '"' && text.includes('"') && !text.includes("'")) q = "'";
+  else if (q === "'" && text.includes("'") && !text.includes('"')) q = '"';
   let s = text.replace(/\\/g, "\\\\").replace(new RegExp(q, "g"), `\\${q}`);
   if (q === "`") s = s.replace(/\$\{/g, "\\${");
   else s = s.replace(/\n/g, "\\n");

@@ -68,3 +68,9 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #15191d; }
   color: var(--muted);
   font-size: 0.8rem;
 }
+
+/* Rich copy blocks */
+[data-rich] p { margin: 0 0 0.75em; }
+[data-rich] p:last-child { margin-bottom: 0; }
+[data-rich] ul, [data-rich] ol { margin: 0 0 0.75em; padding-left: 1.3em; }
+[data-rich] a { color: inherit; }

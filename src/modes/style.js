@@ -10,12 +10,17 @@
 //   font...), collapsed, since they often explain how text looks;
 // - New rule: write a rule with a selector of your own, added at the end of the
 //   stylesheet when saved.
+// A font-family (or a --*font* variable) gets a fonts button: search project,
+// system and Google fonts, put one first or add it as a fallback, and install
+// a Google Font into the project, self-hosted (src/fonts.js).
+//
 // Click a custom property (the --ink in var(--ink)) to see where it's defined
 // and edit its value there. Each colour has a swatch: click it to pick another.
 //
 // Only the stylesheets in the plugin's `css` option are shown and edited.
 import { h, icon, iconButton, request } from "../ui.js";
 import { colorStrip } from "../colors.js";
+import { fontStrip } from "../fonts.js";
 import { normSelector } from "../shared/selector.js";
 
 const stripComments = (s) => s.replace(/\/\*[\s\S]*?\*\//g, "");
@@ -181,7 +186,7 @@ export const styleMode = {
           ed.dirty = true;
           r.rule.style.cssText = stripComments(area.value);
           refreshVars(ed);
-          if (!fromSwatch) ed.colors?.refresh();
+          if (!fromSwatch) { ed.colors?.refresh(); ed.fonts?.refresh(); }
         };
         area.addEventListener("input", () => ed.update());
         if (ed.editable) {
@@ -190,6 +195,15 @@ export const styleMode = {
             replace: (start, end, text) => {
               area.value = area.value.slice(0, start) + text + area.value.slice(end);
               ed.update(true);
+            },
+          });
+          ed.fonts = fontStrip({
+            ui,
+            getText: () => area.value,
+            replace: (start, end, text) => {
+              area.value = area.value.slice(0, start) + text + area.value.slice(end);
+              ed.update(true);
+              ed.colors?.refresh();
             },
           });
         } else area.readOnly = true;
@@ -204,7 +218,7 @@ export const styleMode = {
             h("span", { class: "ed-rule-selector" }, r.selector),
             ...tags.map(([text, kind]) => h("span", { class: "ed-tag", "data-kind": kind }, text))),
           r.context ? h("div", { class: "ed-rule-context" }, r.context, files.length > 1 ? ` · ${r.file}` : "") : files.length > 1 ? h("div", { class: "ed-rule-context" }, r.file) : null,
-          area, ed.colors?.el, ed.vars,
+          area, ed.colors?.el, ed.fonts?.el, ed.vars,
           ed.editable ? null : h("p", { class: "ed-note" }, "Couldn't find this rule in the file, so it can't be saved."));
         refreshVars(ed);
         editors.push(ed);
@@ -244,6 +258,16 @@ export const styleMode = {
               },
             })
             : null;
+          const fonts = editable && /font/i.test(name)
+            ? fontStrip({
+              ui, whole: true, name,
+              getText: () => input.value,
+              replace: (start, end, text) => {
+                input.value = input.value.slice(0, start) + text + input.value.slice(end);
+                onValue(true);
+              },
+            })
+            : null;
           const nested = h("div", { class: "ed-vars" });
           const showNested = (v) => {
             const names = varsUsed(`x:${v}`).filter((n) => n !== name);
@@ -253,7 +277,7 @@ export const styleMode = {
           input.addEventListener("input", () => onValue(false));
           function onValue(fromSwatch) {
             const v = input.value;
-            if (!fromSwatch) colors?.refresh();
+            if (!fromSwatch) { colors?.refresh(); fonts?.refresh(); }
             showNested(v);
             if (inPopup) {
               inPopup.area.value = setDeclaration(inPopup.area.value, name, v);
@@ -270,7 +294,7 @@ export const styleMode = {
           return h("div", { class: "ed-var-def" },
             h("div", { class: "ed-rule-head" }, h("span", { class: "ed-rule-selector" }, def.selector),
               def.context ? h("span", { class: "ed-rule-context" }, def.context) : null),
-            input, colors?.el, nested);
+            input, colors?.el, fonts?.el, nested);
         });
         varPanel.replaceChildren(
           h("div", { class: "ed-var-head" },
@@ -363,12 +387,18 @@ export const styleMode = {
         };
         sel.addEventListener("input", place);
         fileSel?.addEventListener("change", place);
-        area.addEventListener("input", () => { if (nr.rule) nr.rule.style.cssText = stripComments(area.value); });
+        const applyText = () => { if (nr.rule) nr.rule.style.cssText = stripComments(area.value); };
+        const fonts = fontStrip({
+          ui,
+          getText: () => area.value,
+          replace: (start, end, text) => { area.value = area.value.slice(0, start) + text + area.value.slice(end); applyText(); },
+        });
+        area.addEventListener("input", () => { applyText(); fonts.refresh(); });
         place();
         newRules.push(nr);
         const section = h("section", { class: "ed-rule ed-rule-new" },
           h("div", { class: "ed-rule-head" }, h("span", { class: "ed-tag" }, "new rule")),
-          sel, fileSel, area, status);
+          sel, fileSel, area, fonts.el, status);
         popup.el.querySelector(".ed-popup-body").prepend(section);
         area.focus();
       }

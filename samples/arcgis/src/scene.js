@@ -4,6 +4,7 @@ import "@arcgis/map-components/components/arcgis-scene";
 import FeatureLayer from "@arcgis/core/layers/FeatureLayer.js";
 import Graphic from "@arcgis/core/Graphic.js";
 import { STRINGS } from "./strings.js";
+import { setRich } from "./rich.js";
 import { CONFIG } from "./config.js";
 import { makePoints } from "./data.js";
 import { pointClasses, pointRenderer, editorLayers } from "./symbology.js";
@@ -12,7 +13,12 @@ import { pointClasses, pointRenderer, editorLayers } from "./symbology.js";
 
 const get = (path) => path.split(".").reduce((o, k) => o?.[k], STRINGS);
 document.title = STRINGS.scene.pageTitle;
-for (const el of document.querySelectorAll("[data-copy]")) el.textContent = get(el.dataset.copy);
+// Rich strings (data-rich) are a little HTML: see rich.js
+for (const el of document.querySelectorAll("[data-copy]")) {
+  const value = get(el.dataset.copy);
+  if (el.hasAttribute("data-rich")) setRich(el, value);
+  else el.textContent = value;
+}
 
 // ---------------------------------------------------------------- legend
 

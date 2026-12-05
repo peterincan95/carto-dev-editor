@@ -5,7 +5,8 @@
 //   plugins: [devEditor({
 //     copy:   ["src/strings.js"],   // modules holding the app's copy (Copy mode)
 //     css:    ["src/style.css"],    // stylesheets Style mode may edit
-//     config: ["src/config.js"],    // modules whose values the map/scene/tunable modes may set
+//     config: ["src/config.js"],    // modules whose values Symbology and Global settings may set
+//     fonts:  { dir: "src/fonts", sheet: "src/fonts.css" },   // optional: where installed Google Fonts go (these are the defaults)
 //   })]
 //
 // It does four things:
@@ -22,6 +23,7 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHandlers } from "./handlers.js";
+import { createFonts } from "./fonts.js";
 
 const PKG = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const VIRTUAL = "virtual:carto-dev-editor";
@@ -100,6 +102,11 @@ export default function devEditor(options = {}) {
 
     configureServer(server) {
       const handlers = createHandlers({ root, ...opts, onWrite: remember });
+      // Google Fonts, self-hosted (Style mode's font picker)
+      const fonts = createFonts({ root, css: opts.css, ...(opts.fonts ?? {}), onWrite: remember });
+      handlers["fonts-list"] = () => fonts.list();
+      handlers["fonts-installed"] = () => fonts.installed();
+      handlers["fonts-install"] = (body) => fonts.install(body);
       server.middlewares.use(ROUTE, (req, res) => {
         const name = req.url.replace(/^\//, "").split("?")[0];
         const send = (status, data) => {
@@ -110,9 +117,9 @@ export default function devEditor(options = {}) {
         if (req.method !== "POST" || !handlers[name]) return send(404, { error: "Unknown editor request." });
         let raw = "";
         req.on("data", (c) => { raw += c; });
-        req.on("end", () => {
+        req.on("end", async () => {
           try {
-            send(200, handlers[name](JSON.parse(raw || "{}")));
+            send(200, await handlers[name](JSON.parse(raw || "{}")));
           } catch (err) {
             send(400, { error: err.message });
           }

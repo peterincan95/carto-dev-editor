@@ -5,6 +5,7 @@ import { LineSegmentsGeometry } from "three/examples/jsm/lines/LineSegmentsGeome
 import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
 import "./style.css";
 import { STRINGS } from "./strings.js";
+import { setRich } from "./rich.js";
 import { CONFIG } from "./config.js";
 import { heightAt, makeTracks, makeSites } from "./data.js";
 import { effective } from "./resolve.js";
@@ -13,7 +14,12 @@ import { effective } from "./resolve.js";
 
 const get = (path) => path.split(".").reduce((o, k) => o?.[k], STRINGS);
 document.title = STRINGS.pageTitle;
-for (const el of document.querySelectorAll("[data-copy]")) el.textContent = get(el.dataset.copy);
+// Rich strings (data-rich) are a little HTML: see rich.js
+for (const el of document.querySelectorAll("[data-copy]")) {
+  const value = get(el.dataset.copy);
+  if (el.hasAttribute("data-rich")) setRich(el, value);
+  else el.textContent = value;
+}
 for (const el of document.querySelectorAll("[data-copy-label]")) {
   el.setAttribute("aria-label", get(el.dataset.copyLabel));
   el.title = get(el.dataset.copyLabel);

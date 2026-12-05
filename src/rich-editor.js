@@ -1,0 +1,169 @@
+// The rich text field Copy mode uses for strings the app renders as HTML
+// (elements marked data-rich, see src/shared/rich.js): bold, italic,
+// superscript, subscript, links, bullet and numbered lists, paragraphs (Enter)
+// and line breaks (Shift+Enter), clear formatting, and an HTML source view.
+// The value is sanitized to the allowed tags; a single paragraph is unwrapped
+// so a one-line string stays inline.
+import { h } from "./ui.js";
+import { sanitize } from "./shared/rich.js";
+
+// Tidy what contenteditable produces
+function tidy(html) {
+  let s = sanitize(html)
+    .replace(/&nbsp;| /g, " ")
+    .replace(/<p>\s*(<br>)?\s*<\/p>/g, "")      // empty paragraphs
+    .replace(/(<br>\s*)+(<\/(p|li)>|$)/g, "$2")  // trailing line breaks
+    .trim();
+  const one = s.match(/^<p>([\s\S]*)<\/p>$/);
+  if (one && !/<\/?p>/.test(one[1])) s = one[1].trim();   // one paragraph: inline
+  return s;
+}
+
+const TOOLS = [
+  { cmd: "bold", label: "B", title: "Bold (Ctrl+B)", style: "font-weight:700" },
+  { cmd: "italic", label: "I", title: "Italic (Ctrl+I)", style: "font-style:italic" },
+  { cmd: "superscript", label: "x²", title: "Superscript" },
+  { cmd: "subscript", label: "x₂", title: "Subscript" },
+  { sep: true },
+  { cmd: "link", label: "Link", title: "Link (Ctrl+K)" },
+  { sep: true },
+  { cmd: "insertUnorderedList", label: "• List", title: "Bullet list" },
+  { cmd: "insertOrderedList", label: "1. List", title: "Numbered list" },
+  { cmd: "removeFormat", label: "Clear", title: "Clear formatting (links stay)" },
+  { sep: true },
+  { cmd: "source", label: "HTML", title: "Edit the HTML" },
+];
+
+/** A rich text field: { el, value(), focus() }. onInput(value) fires as it changes. */
+export function richEditor(html, { onInput = () => {} } = {}) {
+  const area = h("div", { class: "ed-rich", contenteditable: "true", spellcheck: "true", role: "textbox", "aria-multiline": "true", "aria-label": "Text" });
+  area.innerHTML = sanitize(html);
+  const source = h("textarea", { class: "ed-textarea ed-rich-source", spellcheck: false, hidden: true, "aria-label": "HTML" });
+  const linkInput = h("input", { class: "ed-input", type: "url", placeholder: "https://", "aria-label": "Link address" });
+  const linkRow = h("div", { class: "ed-rich-link", hidden: true }, linkInput,
+    h("button", { type: "button", class: "ed-btn", onclick: () => applyLink() }, "Set"),
+    h("button", { type: "button", class: "ed-btn", onclick: () => removeLink() }, "Remove"));
+  let saved = null;   // the selection while the link row has focus
+  let showingSource = false;
+
+  const root = () => area.getRootNode();
+  const selection = () => root().getSelection?.() ?? document.getSelection();
+  const fire = () => onInput(value());
+  const inArea = (node) => node && area.contains(node);
+  function currentRange() {
+    const sel = selection();
+    return sel?.rangeCount && inArea(sel.getRangeAt(0).commonAncestorContainer) ? sel.getRangeAt(0) : null;
+  }
+  function restore() {
+    if (!saved) return;
+    area.focus();
+    const sel = selection();
+    sel.removeAllRanges();
+    sel.addRange(saved);
+  }
+  const linkAt = (range) => {
+    let n = range?.commonAncestorContainer;
+    if (n?.nodeType === Node.TEXT_NODE) n = n.parentElement;
+    const a = n?.closest?.("a");
+    return a && area.contains(a) ? a : null;
+  };
+
+  function openLink() {
+    saved = currentRange()?.cloneRange() ?? null;
+    if (!saved) { area.focus(); return; }
+    linkInput.value = linkAt(saved)?.getAttribute("href") ?? "";
+    linkRow.hidden = false;
+    linkInput.focus();
+    linkInput.select();
+  }
+  function applyLink() {
+    const url = linkInput.value.trim();
+    linkRow.hidden = true;
+    if (!url) return removeLink();
+    const a = linkAt(saved);
+    if (a && saved.collapsed) a.setAttribute("href", url);
+    else if (!saved.collapsed) { restore(); document.execCommand("createLink", false, url); }
+    else if (a) a.setAttribute("href", url);
+    area.focus();
+    fire();
+  }
+  function removeLink() {
+    linkRow.hidden = true;
+    const a = linkAt(saved);
+    if (a) a.replaceWith(...a.childNodes);
+    else { restore(); document.execCommand("unlink"); }
+    area.focus();
+    fire();
+  }
+
+  function toggleSource() {
+    showingSource = !showingSource;
+    if (showingSource) source.value = tidy(area.innerHTML);
+    else area.innerHTML = sanitize(source.value);
+    source.hidden = !showingSource;
+    area.hidden = showingSource;
+    buttons.forEach((b) => { if (b.dataset.cmd !== "source") b.disabled = showingSource; });
+    (showingSource ? source : area).focus();
+    syncState();
+  }
+
+  function run(cmd) {
+    if (cmd === "source") return toggleSource();
+    if (cmd === "link") return openLink();
+    area.focus();
+    document.execCommand(cmd, false, null);
+    syncState();
+    fire();
+  }
+
+  const buttons = [];
+  const bar = h("div", { class: "ed-rich-bar", role: "toolbar", "aria-label": "Formatting" }, TOOLS.map((t) => {
+    if (t.sep) return h("span", { class: "ed-rich-sep" });
+    const b = h("button", { type: "button", class: "ed-rich-btn", title: t.title, "aria-label": t.title, "data-cmd": t.cmd, style: t.style ?? null }, t.label);
+    b.addEventListener("mousedown", (e) => e.preventDefault());   // keep the text selection
+    b.addEventListener("click", () => run(t.cmd));
+    buttons.push(b);
+    return b;
+  }));
+
+  // Pressed state of the toolbar for the selection
+  function syncState() {
+    for (const b of buttons) {
+      const cmd = b.dataset.cmd;
+      let on = false;
+      if (cmd === "source") on = showingSource;
+      else if (cmd === "link") on = !!linkAt(currentRange());
+      else if (!["removeFormat"].includes(cmd)) { try { on = document.queryCommandState(cmd); } catch { on = false; } }
+      b.setAttribute("aria-pressed", String(!!on && (cmd === "source" || !!currentRange())));
+    }
+  }
+  const onSelection = () => { if (area.isConnected) syncState(); else document.removeEventListener("selectionchange", onSelection); };
+  document.addEventListener("selectionchange", onSelection);
+
+  area.addEventListener("focus", () => { try { document.execCommand("defaultParagraphSeparator", false, "p"); } catch { /* older browsers */ } });
+  area.addEventListener("input", fire);
+  area.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); openLink(); }
+  });
+  // Pasting keeps the allowed formatting only
+  area.addEventListener("paste", (e) => {
+    const html = e.clipboardData?.getData("text/html");
+    const text = e.clipboardData?.getData("text/plain") ?? "";
+    e.preventDefault();
+    if (html) document.execCommand("insertHTML", false, sanitize(html));
+    else document.execCommand("insertText", false, text);
+  });
+  source.addEventListener("input", fire);
+  linkInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); applyLink(); }
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); linkRow.hidden = true; restore(); }
+  });
+
+  function value() { return tidy(showingSource ? source.value : area.innerHTML); }
+
+  return {
+    el: h("div", { class: "ed-rich-wrap" }, bar, linkRow, area, source),
+    value,
+    focus: () => area.focus(),
+  };
+}
