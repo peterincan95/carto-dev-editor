@@ -264,6 +264,7 @@ export const performanceMode = {
         popup = ui.popup.open({
           title: "Performance",
           subtitle: "Live, from page load",
+          sizeKey: "performance",
           body: build(),
           at: { x: innerWidth - 420, y: 90 },
           actions: [h("button", { type: "button", class: "ed-icon-btn", title: "Copy a summary", "aria-label": "Copy a summary", onclick: copySummary }, icon("list", 16))],

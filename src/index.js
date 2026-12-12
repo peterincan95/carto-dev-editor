@@ -244,6 +244,7 @@ export function startEditor(options = {}) {
     const fmt = (v) => (v === undefined ? "(removed)" : typeof v === "string" ? v : JSON.stringify(v));
     ui.popup.open({
       title: "Unsaved edits",
+      sizeKey: "changes",
       subtitle: `${list.length} edit${list.length === 1 ? "" : "s"}`,
       wide: true,
       body: list.length

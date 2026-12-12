@@ -407,7 +407,7 @@ export const symbologyMode = {
     }
     function openPopup() {
       if (!popup || ui.popup.current() !== popup) {
-        popup = ui.popup.open({ title: "Layers", body: [], wide: false, at: { x: innerWidth - 420, y: 90 } });
+        popup = ui.popup.open({ title: "Layers", body: [], wide: false, sizeKey: "symbology", at: { x: innerWidth - 420, y: 90 } });
       }
     }
 

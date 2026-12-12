@@ -280,7 +280,7 @@ export const settingsMode = {
     return {
       start() {
         popup = ui.popup.open({
-          title: "Global settings", body: [], wide: true, at: { x: innerWidth - 540, y: 90 },
+          title: "Global settings", body: [], wide: true, sizeKey: "settings", at: { x: innerWidth - 540, y: 90 },
           onCancel: () => { popup = null; ui.setMode(null); },
         });
         render();

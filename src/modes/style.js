@@ -408,6 +408,7 @@ export const styleMode = {
         subtitle: `${matched.length} rule${matched.length === 1 ? "" : "s"}`,
         actions: [iconButton("plus", "New rule", addNewRule)],
         wide: true,
+        sizeKey: "style",
         at,
         body: [
           crumbs,

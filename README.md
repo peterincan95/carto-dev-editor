@@ -60,7 +60,7 @@ That's all Copy, Style and Global settings need. Symbology needs the app to desc
 | Esc | Close the popup, then turn the mode off |
 | Ctrl+Shift+E | Hide or show the whole editor |
 
-Drag the toolbar by its grip; it remembers where you put it. The list button shows staged edits before you save. Reloading with unsaved edits asks first.
+Drag the toolbar by its grip; it remembers where you put it. Drag a panel by its header to move it, or by any edge or corner to resize it: each kind of panel (Layers, Global settings, Performance...) remembers its size, and double-clicking an edge puts it back. The list button shows staged edits before you save. Reloading with unsaved edits asks first.
 
 ### Copy mode
 
@@ -91,7 +91,7 @@ The registration format is documented at the top of `src/modes/symbology.js`, an
 
 **ArcGIS maps.** Register the `view`, and give each layer entry its ArcGIS `layer` and a `nodeFor(attributes)` that returns the config object a feature is drawn from. Clicks are then hit-tested, with no `pick` to write. Fields the hit doesn't carry are fetched once per feature. See `samples/arcgis/src/symbology.js`.
 
-**Colour ramps.** Every ramp from [cmocean](https://matplotlib.org/cmocean/) and [Scientific colour maps](https://www.fabiocrameri.ch/colourmaps/) (57: sequential, diverging and multi-sequential) is built into the editor. A ramp field shows the ramp; open it to search the list or filter by type, hover a ramp to preview it on the map, click to pick it. The arrows button reverses it.
+**Colour ramps.** Every ramp from [cmocean](https://matplotlib.org/cmocean/) and [Scientific colour maps](https://www.fabiocrameri.ch/colourmaps/) (57: sequential, diverging and multi-sequential) is built into the editor. A ramp field shows the ramp; open it to search the list or filter by type, and click a ramp to pick it: the map shows it at once. The arrows button reverses it.
 
 - *Continuous layers* list a `colormap` property (`{ type: "colormap" }`) with `rampMin`, `rampMax` and `scale`. It's saved as two keys, `colormap` and `reverseColormap`.
 - *Discrete classes:* any level whose children have their own colours gets a **Colour ramp** field above them, with no app code. Picking a ramp sets every class's colour from it, evenly spaced (each class's centre on the ramp), as one undo step, and keeps the ramp in the level's `colormap` key. Each class stays editable afterwards.

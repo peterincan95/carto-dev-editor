@@ -68,8 +68,14 @@ export function iconButton(name, label, onClick, extra = {}) {
 
 // One popup at a time: title, optional subtitle and header actions, a body,
 // and Apply / Cancel. Opened next to a point on screen; drag it by its header.
+// Drag any edge or corner to resize it; each kind of popup (sizeKey)
+// remembers its size, and double-clicking an edge resets it.
 // Apply keeps the change and stages it in the session; nothing is written to
 // a file until the toolbar's Save.
+const SIZE_STORE = "carto-dev-editor:popup-size:";
+const MIN_W = 280, MIN_H = 160;
+const savedSize = (key) => { try { return JSON.parse(localStorage.getItem(SIZE_STORE + key)) ?? {}; } catch { return {}; } };
+
 export function createPopup(root) {
   let current = null;
 
@@ -78,7 +84,7 @@ export function createPopup(root) {
     current = null;
   }
 
-  function open({ title, subtitle, actions = [], body, at, onApply, onCancel, applyLabel = "Apply", wide = false }) {
+  function open({ title, subtitle, actions = [], body, at, onApply, onCancel, applyLabel = "Apply", wide = false, sizeKey = wide ? "wide" : "narrow" }) {
     cancel();
     const status = h("div", { class: "ed-status", role: "status" });
     const apply = h("button", { type: "button", class: "ed-btn ed-btn-primary" }, applyLabel);
@@ -95,6 +101,56 @@ export function createPopup(root) {
       h("footer", { class: "ed-popup-footer" }, status, cancelBtn, onApply ? apply : null));
     root.append(el);
     let onBack = null;
+
+    // Size: the remembered one, if any (each side kept apart, so a popup that
+    // was only made wider still fits its content's height)
+    const applySize = ({ w, h: ht } = {}) => {
+      el.style.width = w ? `${w}px` : "";
+      el.style.height = ht ? `${ht}px` : "";
+      el.classList.toggle("ed-popup-sized", !!ht);
+    };
+    applySize(savedSize(sizeKey));
+    // Left and top edges move the popup too, so its other sides stay put
+    for (const edge of ["n", "e", "s", "w", "ne", "nw", "se", "sw"]) {
+      const handle = h("div", { class: `ed-popup-resize ed-popup-resize-${edge}`, "aria-hidden": "true", title: "Drag to resize, double-click to reset" });
+      handle.addEventListener("pointerdown", (e) => {
+        e.preventDefault();
+        const r = el.getBoundingClientRect();
+        const start = { x: e.clientX, y: e.clientY };
+        const size = savedSize(sizeKey);
+        const move = (ev) => {
+          const dx = ev.clientX - start.x, dy = ev.clientY - start.y;
+          if (edge.includes("e")) size.w = Math.round(Math.min(Math.max(MIN_W, r.width + dx), innerWidth - r.left - 8));
+          if (edge.includes("s")) size.h = Math.round(Math.min(Math.max(MIN_H, r.height + dy), innerHeight - r.top - 8));
+          if (edge.includes("w")) {
+            size.w = Math.round(Math.min(Math.max(MIN_W, r.width - dx), r.right - 8));
+            el.style.left = `${r.right - size.w}px`;
+          }
+          if (edge.includes("n")) {
+            size.h = Math.round(Math.min(Math.max(MIN_H, r.height - dy), r.bottom - 8));
+            el.style.top = `${r.bottom - size.h}px`;
+          }
+          applySize(size);
+        };
+        const up = () => {
+          removeEventListener("pointermove", move);
+          removeEventListener("pointerup", up);
+          localStorage.setItem(SIZE_STORE + sizeKey, JSON.stringify(size));
+        };
+        addEventListener("pointermove", move);
+        addEventListener("pointerup", up);
+      });
+      handle.addEventListener("dblclick", () => {
+        const size = savedSize(sizeKey);
+        if (/[ew]/.test(edge)) delete size.w;
+        if (/[ns]/.test(edge)) delete size.h;
+        localStorage.setItem(SIZE_STORE + sizeKey, JSON.stringify(size));
+        applySize(size);
+        const r = el.getBoundingClientRect();
+        place(r.left, r.top);
+      });
+      el.append(handle);
+    }
 
     function update({ title: t, subtitle: st, body: b, back = null }) {
       titleEl.textContent = t;

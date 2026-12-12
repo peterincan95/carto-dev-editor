@@ -282,6 +282,7 @@ export const copyMode = {
           : "Plain text. Ctrl+Enter applies.")],
         at,
         wide: fields.some((f) => f.editor),
+        sizeKey: fields.some((f) => f.editor) ? "copy-rich" : "copy",
         onCancel: () => fields.forEach((f) => f.revert()),
         onApply: async () => {
           fields.forEach((f) => f.revert());
@@ -328,7 +329,7 @@ export const copyMode = {
         });
         (f.editor ?? f.box).focus();
       }
-      const popup = ui.popup.open({ title: "All copy", body: [], wide: true });
+      const popup = ui.popup.open({ title: "All copy", body: [], wide: true, sizeKey: "copy-all" });
       show();
     }
 

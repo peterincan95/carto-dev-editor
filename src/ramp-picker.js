@@ -1,7 +1,7 @@
 // The colour ramp control (field type "colormap"): the current ramp as a
 // gradient, a reverse button, and a list of every cmocean and Scientific
-// colour map to search and filter by type. Hovering a ramp in the list
-// previews it on the map; clicking picks it (one undo step).
+// colour map to search and filter by type. Clicking a ramp picks it and
+// shows it on the map (one undo step); hovering only highlights the row.
 //
 // Its value is { id, reverse }. In config that's two keys, `colormap` and
 // `reverseColormap` (rampKeys() gives the pair for any key name).
@@ -22,7 +22,7 @@ const nameOf = (id) => {
 };
 const libOf = (id) => colormap(id)?.library ?? "unknown ramp";
 
-export function rampControl(def, value, { onInput = () => {}, onChange = () => {} } = {}) {
+export function rampControl(def, value, { onChange = () => {} } = {}) {
   // id null: no ramp yet (a class list whose colours were set by hand)
   let current = { id: value?.id ?? null, reverse: !!value?.reverse };
   let disabled = false;
@@ -47,7 +47,7 @@ export function rampControl(def, value, { onInput = () => {}, onChange = () => {
 
   // ---- the list
   let query = "", type = "";
-  let before = null;   // the value when the list opened: hover previews return to it
+  let before = null;   // the value when the list opened: its row is marked
   const search = h("input", { class: "ed-input", type: "search", placeholder: "Search ramps", "aria-label": "Search ramps" });
   const typeSel = h("select", { class: "ed-input ed-ramp-type", "aria-label": "Ramp type" },
     h("option", { value: "" }, "All types"), Object.entries(TYPES).map(([v, l]) => h("option", { value: v }, l)));
@@ -67,16 +67,12 @@ export function rampControl(def, value, { onInput = () => {}, onChange = () => {
         h("span", { class: "ed-ramp-bar", style: `background:${rampCss(m.id, current.reverse, steps())}` }),
         h("span", { class: "ed-ramp-row-name" }, m.name),
         h("span", { class: "ed-note" }, (TYPES[m.type] ?? m.type).toLowerCase()));
-        row.addEventListener("pointerenter", () => { if (!disabled) onInput({ id: m.id, reverse: current.reverse }); });
-        row.addEventListener("focus", () => { if (!disabled) onInput({ id: m.id, reverse: current.reverse }); });
         row.addEventListener("click", () => pick({ id: m.id, reverse: current.reverse }));
         return row;
       }),
     ]));
     if (!maps.length) list.append(h("p", { class: "ed-note" }, "No ramps match."));
   }
-  // Leaving the list without picking puts the map back
-  list.addEventListener("pointerleave", () => { if (before) onInput(before); });
 
   function open() {
     before = { ...current };
@@ -86,9 +82,8 @@ export function rampControl(def, value, { onInput = () => {}, onChange = () => {
     list.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "center" });
     search.focus();
   }
-  function close(restore = true) {
+  function close() {
     if (panel.hidden) return;
-    if (restore && before) onInput(before);
     before = null;
     panel.hidden = true;
     button.setAttribute("aria-expanded", "false");
@@ -97,7 +92,7 @@ export function rampControl(def, value, { onInput = () => {}, onChange = () => {
     current = v;
     before = null;
     show();
-    close(false);
+    close();
     onChange(v);
   }
 
