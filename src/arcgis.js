@@ -20,6 +20,12 @@ export async function arcgisPick(spec, event) {
   if (x < 0 || y < 0 || x > r.width || y > r.height) return null;
   const { results } = await view.hitTest({ x, y });
   for (const hit of results) {
+    // A raster drawn as an image (MediaLayer): the layer's own node
+    if (hit.type === "media") {
+      const entry = (spec.layers ?? []).find((l) => l.layer === hit.layer);
+      if (entry) return { layer: entry.id, node: entry.node };
+      continue;
+    }
     if (hit.type !== "graphic" || !hit.graphic?.layer) continue;
     const entry = (spec.layers ?? []).find((l) => l.layer === hit.graphic.layer);
     if (entry) return { layer: entry.id, node: (entry.nodeFor && entry.nodeFor(await fullAttributes(hit.graphic))) ?? entry.node };

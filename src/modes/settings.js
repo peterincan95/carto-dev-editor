@@ -16,6 +16,7 @@
 //   boolean               checkbox
 //   key "basemap"         the common ArcGIS basemaps (any other value stays selectable)
 //   ISO date-time string  date, and hour of day (UTC)
+//   colour ramp id        the ramp picker ("scm/batlow"); a reverseColormap key beside colormap is its reverse button
 //   comment listing words that include the value ("sun or virtual") -> those words as a select
 // Labels come from keys ("sunAzimuth" -> "Sun azimuth"), hints from comments.
 //
@@ -38,6 +39,7 @@
 import { h, icon } from "../ui.js";
 import { used, readBy } from "../track.js";
 import { createConfigAccess, control, humanize, inferType, numberRange, parsePath, pathText } from "../config.js";
+import { reverseKeyOf, rampEdits, rampValueOf } from "../ramp-picker.js";
 
 const STORE = "carto-dev-editor:settings-toggled";   // groups toggled from how they start
 const IDLE = "(not read)";
@@ -113,8 +115,11 @@ export const settingsMode = {
           const base = path.slice(1).map((p) => humanize(p)).join(" › ");
           let group = { id: `${file}|${pathText(path)}`, title: base || "General", fields: [] };
           out.push(group);
+          // Reverse keys that belong to a ramp key beside them
+          const reverseKeys = new Set(Object.entries(obj).filter(([k, v]) => inferType(k, v) === "colormap").map(([k]) => reverseKeyOf(k, overrides[pathText([...path, k])] || {})));
           for (const [key, value] of Object.entries(obj)) {
             const p = [...path, key];
+            if (reverseKeys.has(key) && typeof value === "boolean") continue;
             const id = pathText(p);
             if (value && typeof value === "object" && !Array.isArray(value)) {
               walk(value, p);
@@ -129,7 +134,7 @@ export const settingsMode = {
             const hint = overrides[id]?.hint ?? comments[id] ?? "";
             const def = fieldDef(key, value, hint, overrides[id] || {});
             if (!def) continue;
-            group.fields.push({ key, file, path: p, value, hint, def, idle: !used(file, p) });
+            group.fields.push({ key, file, path: p, obj, value: def.type === "colormap" ? rampValueOf(obj, key, def) : value, hint, def, idle: !used(file, p) });
           }
         };
         for (const [name, value] of Object.entries(module)) {
@@ -150,13 +155,35 @@ export const settingsMode = {
     function row(f) {
       const label = f.def.label ?? humanize(f.key);
       const start = { value: f.value };
-      const ctl = control(f.def, f.value, {
-        onInput: (v) => { cfg.set(f.file, f.path, v); cfg.refreshApp(); },
-        onChange: (v) => {
-          cfg.set(f.file, f.path, start.value);
-          cfg.commit(label.toLowerCase(), [{ file: f.file, path: f.path, from: start.value, to: v }]);
-        },
-      });
+      const ramp = f.def.type === "colormap";
+      const objPath = f.path.slice(0, -1);
+      // A ramp's keys as they were before this change (the reverse key may not exist)
+      const rampStart = new Map();
+      const snapshot = () => {
+        if (!ramp) return;
+        const rk = reverseKeyOf(f.key, f.def);
+        rampStart.set(f.key, f.obj[f.key]).set(rk, rk in f.obj ? f.obj[rk] : undefined);
+      };
+      snapshot();
+      const ctl = ramp
+        ? control(f.def, f.value, {
+          // A ramp is two keys: the ramp, and its reverse
+          onInput: (v) => { rampEdits(f.obj, objPath, f.key, f.def, v).forEach((e) => cfg.set(f.file, e.path, e.to)); cfg.refreshApp(); },
+          onChange: (v) => {
+            const edits = rampEdits(f.obj, objPath, f.key, f.def, v).map((e) => ({ file: f.file, ...e }));
+            for (const e of edits) e.from = rampStart.get(e.path.at(-1));
+            for (const e of edits) cfg.set(f.file, e.path, e.from);   // back to the start: one step from there
+            cfg.commit(label.toLowerCase(), edits);
+            snapshot();
+          },
+        })
+        : control(f.def, f.value, {
+          onInput: (v) => { cfg.set(f.file, f.path, v); cfg.refreshApp(); },
+          onChange: (v) => {
+            cfg.set(f.file, f.path, start.value);
+            cfg.commit(label.toLowerCase(), [{ file: f.file, path: f.path, from: start.value, to: v }]);
+          },
+        });
       ctl.el.addEventListener("pointerdown", () => { start.value = cfg.get(f.file, f.path); }, true);
       ctl.el.addEventListener("focusin", () => { start.value = cfg.get(f.file, f.path); });
       const edited = ui.session.valueOf(`value|${f.file}|${pathText(f.path)}`) !== undefined;

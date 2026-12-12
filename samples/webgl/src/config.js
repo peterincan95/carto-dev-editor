@@ -2,7 +2,6 @@
 export const CONFIG = {
   // Scene
   backgroundColor: "#15191d",
-  terrainColor: "#5d6a72",
   verticalExaggeration: 1.6,
 
   // Light
@@ -49,6 +48,27 @@ export const CONFIG = {
       { id: "base", color: "#ee5253", size: 14 },
       { id: "outpost", color: "#feca57" },
     ],
+  },
+
+  // Terrain: the elevation raster, shaded on a colour ramp (heights before exaggeration)
+  terrain: {
+    colormap: "scm/oleron",
+    reverseColormap: false,
+    scale: "linear",          // linear, log or sqrt
+    rampMin: -6,
+    rampMax: 8,
+    steps: 0,                 // 0 for a smooth ramp, or a number of bands
+  },
+
+  // Readings: points shaded by value on a continuous colour ramp
+  readings: {
+    colormap: "cmocean/thermal",
+    reverseColormap: false,
+    scale: "log",             // linear, log or sqrt
+    rampMin: 3,
+    rampMax: 300,
+    size: 5,                  // px
+    opacity: 0.9,
   },
 
   // Animation

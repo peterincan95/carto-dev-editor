@@ -38,3 +38,45 @@ export function makeZones([lon, lat], n = 8, size = 0.09) {
   }
   return out;
 }
+
+// A normal deviate from two uniform ones (Box–Muller)
+const normal = (rand) => Math.sqrt(-2 * Math.log(1 - rand())) * Math.cos(2 * Math.PI * rand());
+
+/**
+ * Parcels: points with a value ($), skewed like property values (lognormal,
+ * a few very high), and higher towards the centre.
+ */
+export function makeParcels([lon, lat], count = 2400) {
+  const rand = random(23);
+  return Array.from({ length: count }, (_, i) => {
+    const r = Math.sqrt(rand()) * 0.34, a = rand() * Math.PI * 2;
+    const centrality = 1 - r / 0.34;
+    const value = Math.round(10 ** (5.15 + 0.9 * centrality + 0.38 * normal(rand)) / 100) * 100;
+    return {
+      geometry: { type: "point", longitude: lon + Math.cos(a) * r * 1.4, latitude: lat + Math.sin(a) * r, spatialReference: { wkid: 4326 } },
+      attributes: { oid: i + 1, value },
+    };
+  });
+}
+
+/**
+ * Elevation: a raster grid of heights (m), cols × rows cells over an extent
+ * around the centre, row 0 at the top. Ridges to the west, a valley through
+ * the middle, rising to the east.
+ */
+export function makeElevation([lon, lat], cols = 240, rows = 170) {
+  const w = 0.95, hgt = 0.48;
+  const extent = { xmin: lon - w / 2, xmax: lon + w / 2, ymin: lat - hgt / 2, ymax: lat + hgt / 2 };
+  const values = new Float32Array(cols * rows);
+  for (let j = 0; j < rows; j++) {
+    for (let i = 0; i < cols; i++) {
+      const x = i / (cols - 1), y = 1 - j / (rows - 1);
+      const valley = Math.exp(-(((x - 0.5) + 0.25 * Math.sin(y * 5)) ** 2) / 0.012);
+      const ridge = 420 * Math.exp(-((x - 0.18) ** 2) / 0.006) * (0.7 + 0.3 * Math.sin(y * 9));
+      const east = 650 * x ** 2.2;
+      const bumps = 60 * Math.sin(x * 31 + y * 7) * Math.cos(y * 23 - x * 5) + 35 * Math.sin(x * 71) * Math.sin(y * 59);
+      values[j * cols + i] = Math.max(0, 140 + ridge + east + bumps - 150 * valley);
+    }
+  }
+  return { cols, rows, extent, values };
+}

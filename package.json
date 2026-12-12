@@ -7,11 +7,17 @@
   "exports": {
     ".": "./src/index.js",
     "./vite": "./server/vite.js",
-    "./runtime": "./src/shared/resolve.js"
+    "./runtime": "./src/shared/resolve.js",
+    "./ramp": "./src/shared/ramp.js"
   },
-  "files": ["src", "server"],
+  "files": [
+    "src",
+    "server",
+    "scripts"
+  ],
   "scripts": {
-    "test": "node --test test/*.test.js"
+    "test": "node --test test/*.test.js",
+    "colormaps": "python scripts/build-colormaps.py"
   },
   "peerDependencies": {
     "vite": ">=5"

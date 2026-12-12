@@ -4,6 +4,7 @@
 import { CONFIG } from "./config.js";
 import { STRINGS } from "./strings.js";
 import { effective } from "./resolve.js";
+import { rampStops, rampBytes, rampCss, position, RAMP_SCALES } from "./ramp.js";
 
 export const DERIVE = { color: "lighten" };
 
@@ -69,8 +70,88 @@ export function zoneRenderer() {
   };
 }
 
+/** Parcels: one symbol, coloured by value along the ramp (a colour visual variable) */
+export function parcelRenderer() {
+  const p = CONFIG.parcels;
+  // Stops evenly spaced in the ramp's scale, so a log ramp spreads like the data
+  const stops = rampStops(p, p.scale === "linear" ? 8 : 12);
+  return {
+    type: "simple",
+    symbol: {
+      type: "simple-marker",
+      size: p.size,
+      color: [128, 128, 128, p.opacity],
+      outline: { color: p.outlineColor, width: p.outlineWidth },
+    },
+    visualVariables: [{
+      type: "color",
+      field: "value",
+      stops: stops.map((s) => ({ value: s.value, color: [...hexRgb(s.color), p.opacity] })),
+    }],
+  };
+}
+
+/** A ramp's legend: its gradient (banded when it has steps) and the values at its ends */
+export const rampLegend = (cfg) => ({ css: rampCss(cfg.colormap, cfg.reverseColormap, cfg.steps ?? 0), min: cfg.rampMin, max: cfg.rampMax });
+
+/** The elevation grid as an image, cell by cell along the ramp (into a new canvas) */
+export function paintElevation(grid) {
+  const e = CONFIG.elevation;
+  const canvas = document.createElement("canvas");
+  canvas.width = grid.cols;
+  canvas.height = grid.rows;
+  const ctx = canvas.getContext("2d");
+  const img = ctx.createImageData(grid.cols, grid.rows);
+  const lut = rampBytes(e.colormap, e.reverseColormap, 256);
+  const steps = Math.max(0, Math.round(e.steps ?? 0));
+  for (let k = 0; k < grid.values.length; k++) {
+    let t = Math.max(0, Math.min(1, position(grid.values[k], e)));
+    if (steps) t = (Math.min(Math.floor(t * steps), steps - 1) + 0.5) / steps;
+    const c = Math.round(t * 255) * 4;
+    img.data[k * 4] = lut[c];
+    img.data[k * 4 + 1] = lut[c + 1];
+    img.data[k * 4 + 2] = lut[c + 2];
+    img.data[k * 4 + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+  return canvas;
+}
+
+const rampProps = (min, max, step, unit) => ({
+  colormap: { type: "colormap", label: "Colour ramp" },
+  scale: { type: "select", options: RAMP_SCALES },
+  rampMin: { type: "number", min, max, step, unit, label: "Ramp start" },
+  rampMax: { type: "number", min, max, step, unit, label: "Ramp end" },
+});
+
 /** The layers as the dev editor's Symbology mode sees them (zonesLayer is optional: the 3D scene has none) */
-export function editorLayers(pointsLayer, zonesLayer) {
+export function editorLayers(pointsLayer, zonesLayer, parcelsLayer, elevationLayer) {
+  const parcels = {
+    id: "parcels",
+    label: STRINGS.legend.parcelsHeading,
+    node: CONFIG.parcels,
+    layer: parcelsLayer,
+    props: {
+      ...rampProps(0, 10000000, 10000, "$"),
+      size: { type: "number", min: 1, max: 20, step: 0.5, unit: "px" },
+      opacity: { type: "opacity" },
+      outlineColor: { type: "color" },
+      outlineWidth: { type: "number", min: 0, max: 2, step: 0.05, unit: "px" },
+    },
+    own: ["colormap", "scale", "rampMin", "rampMax", "size", "opacity", "outlineColor", "outlineWidth"],
+  };
+  const elevation = {
+    id: "elevation",
+    label: STRINGS.legend.elevationHeading,
+    node: CONFIG.elevation,
+    layer: elevationLayer,
+    props: {
+      ...rampProps(0, 2000, 10, "m"),
+      steps: { type: "number", min: 0, max: 20, step: 1, label: "Bands (0 for smooth)" },
+      opacity: { type: "opacity" },
+    },
+    own: ["colormap", "scale", "rampMin", "rampMax", "steps", "opacity"],
+  };
   const zones = {
     id: "zones",
     label: STRINGS.legend.zonesHeading,
@@ -117,5 +198,5 @@ export function editorLayers(pointsLayer, zonesLayer) {
         own: ["color", "size", "opacity", "outlineColor", "outlineWidth"],
       },
     },
-  }, ...(zonesLayer ? [zones] : [])];
+  }, ...(parcelsLayer ? [parcels] : []), ...(zonesLayer ? [zones] : []), ...(elevationLayer ? [elevation] : [])];
 }

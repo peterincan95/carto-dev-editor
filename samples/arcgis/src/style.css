@@ -54,6 +54,9 @@ html, body { margin: 0; height: 100%; }
   flex: none;
 }
 .swatch-point { border-radius: 50%; }
+.legend-ramp { padding: 2px 0 2px 4px; }
+.legend-ramp-bar { height: 12px; border: 1px solid var(--line); }
+.legend-ramp-ends { display: flex; justify-content: space-between; margin-top: 3px; font-size: 0.8rem; color: var(--ink-muted); font-variant-numeric: tabular-nums; }
 
 .notice {
   padding: 10px 12px;

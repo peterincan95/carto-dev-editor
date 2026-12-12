@@ -26,8 +26,9 @@ import { copyMode } from "./modes/copy.js";
 import { styleMode } from "./modes/style.js";
 import { symbologyMode } from "./modes/symbology.js";
 import { settingsMode } from "./modes/settings.js";
+import { performanceMode } from "./modes/performance.js";
 
-const MODES = [copyMode, styleMode, symbologyMode, settingsMode];
+const MODES = [copyMode, styleMode, symbologyMode, settingsMode, performanceMode];
 const STORE = "carto-dev-editor:";
 
 // ---------------------------------------------------------------- registry

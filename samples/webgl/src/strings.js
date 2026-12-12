@@ -7,6 +7,9 @@ export const STRINGS = {
   legend: {
     tracks: "Movement",
     sites: "Locations",
+    // Placeholders: lorem ipsum until the copy is written
+    readings: "Lorem ipsum",
+    terrain: "Lorem ipsum dolor",
     groups: {
       air: "Aircraft",
       ground: "On foot",
@@ -22,6 +25,7 @@ export const STRINGS = {
   readout: {
     tracks: "Tracks",
     sites: "Sites",
+    readings: "Lorem",
   },
   controls: {
     play: "Play",

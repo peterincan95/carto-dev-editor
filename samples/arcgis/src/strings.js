@@ -26,12 +26,17 @@ export const STRINGS = {
       g3: "Markets",
     },
     zoneBreaks: ["Under 25%", "25–50%", "50–75%", "75% and over"],
+    // Placeholders: lorem ipsum until the copy is written
+    parcelsHeading: "Lorem ipsum dolor",
+    elevationHeading: "Lorem ipsum",
   },
   notice: "Sample data only: these places and canopy figures are made up for testing.",
   controls: {
     reset: "Reset view",
     resetLabel: "Return the map to its starting view",
     toggleZones: "Show canopy cover",
+    toggleParcels: "Lorem ipsum dolor",
+    toggleElevation: "Lorem ipsum sit",
   },
   errors: {
     load: "The map couldn't load. Check your connection and reload the page.",

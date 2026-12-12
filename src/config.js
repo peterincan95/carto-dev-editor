@@ -2,6 +2,7 @@
 // a config object's file and path, reading and writing values by path,
 // staging a change in the session, and the field controls.
 import { h, request } from "./ui.js";
+import { rampControl, isRampId } from "./ramp-picker.js";
 
 export const pathText = (path) => path.map((p, i) => (i === 0 ? p : typeof p === "number" ? `[${p}]` : `.${p}`)).join("");
 
@@ -94,9 +95,10 @@ export function createConfigAccess(ui) {
 
 // ---------------------------------------------------------------- fields
 
-/** The kind of control for a value, from its type and key: color, opacity, number, boolean, text, or null. */
+/** The kind of control for a value, from its type and key: colormap, color, opacity, number, boolean, text, or null. */
 export function inferType(key, value) {
   if (typeof value === "boolean") return "boolean";
+  if (isRampId(value)) return "colormap";
   if (typeof value === "string") return /^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(value) ? "color" : "text";
   if (typeof value === "number") return /opacity|alpha/i.test(key) ? "opacity" : "number";
   return null;
@@ -137,6 +139,8 @@ export function control(def, value, { onInput = () => {}, onChange = () => {} } 
   const { type } = def;
   const fire = (v, done) => { onInput(v); if (done) onChange(v); };
 
+  if (type === "colormap") return rampControl(def, value, { onInput, onChange });   // value { id, reverse }
+
   if (type === "color") {
     const picker = h("input", { type: "color", class: "ed-color", value: String(value ?? "#000000").slice(0, 7) });
     const text = h("input", { type: "text", class: "ed-input ed-hex", value: value ?? "", spellcheck: false, "aria-label": "Hex colour" });
@@ -158,6 +162,9 @@ export function control(def, value, { onInput = () => {}, onChange = () => {} } 
     const min = r.min ?? 0, max = r.max ?? 10, step = r.step ?? 0.1;
     const range = h("input", { type: "range", class: "ed-range", min, max, step });
     const num = h("input", { type: "number", class: "ed-number", step });
+    // Room for the longest value the slider reaches (3000000 needs more than 0.25)
+    const digits = String(Math.round(Math.max(Math.abs(min), Math.abs(max)))).length + decimals(step);
+    if (digits > 6) num.style.width = `${digits + 3}ch`;
     const show = (v) => {
       // A value past the slider's end widens it
       if (v > Number(range.max)) range.max = v;

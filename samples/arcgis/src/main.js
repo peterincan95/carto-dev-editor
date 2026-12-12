@@ -3,12 +3,15 @@ import "./style.css";
 import "@arcgis/map-components/components/arcgis-map";
 import "@arcgis/map-components/components/arcgis-zoom";
 import FeatureLayer from "@arcgis/core/layers/FeatureLayer.js";
+import MediaLayer from "@arcgis/core/layers/MediaLayer.js";
+import ImageElement from "@arcgis/core/layers/support/ImageElement.js";
+import ExtentAndRotationGeoreference from "@arcgis/core/layers/support/ExtentAndRotationGeoreference.js";
 import Graphic from "@arcgis/core/Graphic.js";
 import { STRINGS } from "./strings.js";
 import { setRich } from "./rich.js";
 import { CONFIG } from "./config.js";
-import { makePoints, makeZones } from "./data.js";
-import { pointClasses, pointRenderer, zoneClasses, zoneRenderer, editorLayers } from "./symbology.js";
+import { makePoints, makeZones, makeParcels, makeElevation } from "./data.js";
+import { pointClasses, pointRenderer, zoneClasses, zoneRenderer, parcelRenderer, paintElevation, rampLegend, editorLayers } from "./symbology.js";
 
 // ---------------------------------------------------------------- copy
 
@@ -51,6 +54,22 @@ function renderLegend() {
     item.lastChild.textContent = k.label;
     return item;
   }));
+  rampLegendIn("legend-parcels", CONFIG.parcels, money);
+  rampLegendIn("legend-elevation", CONFIG.elevation, metres);
+}
+
+const money = new Intl.NumberFormat(undefined, { style: "currency", currency: "USD", notation: "compact", maximumSignificantDigits: 3 });
+const metres = new Intl.NumberFormat(undefined, { style: "unit", unit: "meter", maximumFractionDigits: 0 });
+
+// A continuous ramp: its gradient, and the values at its two ends
+function rampLegendIn(id, cfg, format) {
+  const { css, min, max } = rampLegend(cfg);
+  const el = document.getElementById(id);
+  el.innerHTML = `<div class="legend-ramp-bar"></div><div class="legend-ramp-ends"><span></span><span></span></div>`;
+  el.firstChild.style.background = css;
+  const [a, b] = el.querySelectorAll(".legend-ramp-ends span");
+  a.textContent = format.format(min);
+  b.textContent = format.format(max);
 }
 
 // ---------------------------------------------------------------- map
@@ -72,6 +91,26 @@ const zonesLayer = new FeatureLayer({
   renderer: zoneRenderer(),
 });
 
+const parcelsLayer = new FeatureLayer({
+  title: "Parcels",
+  source: makeParcels(CONFIG.center).map((p) => new Graphic(p)),
+  objectIdField: "oid",
+  geometryType: "point",
+  spatialReference: { wkid: 4326 },
+  fields: fields([{ name: "value", type: "double" }]),
+  renderer: parcelRenderer(),
+});
+
+// Elevation: a raster grid, painted into a canvas and placed on the map
+// A new picture of it takes a new element: ArcGIS doesn't redraw an element whose image changes
+const elevationGrid = makeElevation(CONFIG.center);
+const elevationElement = () => new ImageElement({
+  image: paintElevation(elevationGrid),
+  georeference: new ExtentAndRotationGeoreference({ extent: { ...elevationGrid.extent, spatialReference: { wkid: 4326 } } }),
+});
+let elevationImage = elevationElement();
+const elevationLayer = new MediaLayer({ title: "Elevation", source: [elevationImage], opacity: CONFIG.elevation.opacity });
+
 const pointsLayer = new FeatureLayer({
   title: "Points",
   source: makePoints(CONFIG.center, CONFIG.points.groups).map((p) => new Graphic(p)),
@@ -83,20 +122,29 @@ const pointsLayer = new FeatureLayer({
 });
 
 await mapEl.viewOnReady();
-mapEl.map.addMany([zonesLayer, pointsLayer]);
+mapEl.map.addMany([elevationLayer, zonesLayer, parcelsLayer, pointsLayer]);
 renderLegend();
 
 document.getElementById("reset").addEventListener("click", () => {
   mapEl.view.goTo({ center: CONFIG.center, zoom: CONFIG.zoom });
 });
-document.getElementById("zones").addEventListener("change", (e) => {
-  zonesLayer.visible = e.target.checked;
-});
+for (const [id, layer] of [["zones", zonesLayer], ["parcels", parcelsLayer], ["elevation", elevationLayer]]) {
+  const box = document.getElementById(id);
+  layer.visible = box.checked;
+  box.addEventListener("change", () => { layer.visible = box.checked; });
+}
 
 // Redraw after CONFIG changes
 export function refreshSymbology() {
   pointsLayer.renderer = pointRenderer();
   zonesLayer.renderer = zoneRenderer();
+  parcelsLayer.renderer = parcelRenderer();
+  // Swap in a new element: the new one first, so the map never shows a gap
+  const next = elevationElement();
+  elevationLayer.source.elements.add(next);
+  elevationLayer.source.elements.remove(elevationImage);
+  elevationImage = next;
+  elevationLayer.opacity = CONFIG.elevation.opacity;
   renderLegend();
 }
 
@@ -107,7 +155,15 @@ function refreshScene() {
 // The dev editor (dev server only: none of this reaches a build)
 if (import.meta.env.DEV) {
   import("carto-dev-editor").then(({ editor }) => {
-    editor.register("symbology", { refresh: refreshSymbology, view: mapEl.view, layers: editorLayers(pointsLayer, zonesLayer) });
+    editor.register("symbology", { refresh: refreshSymbology, view: mapEl.view, layers: editorLayers(pointsLayer, zonesLayer, parcelsLayer, elevationLayer) });
+    editor.register("performance", {
+      stats: () => ({
+        "Map updating": mapEl.view.updating ? "yes" : "no",
+        "Features": [pointsLayer, parcelsLayer, zonesLayer].map((l) => `${l.title} ${l.source.length}`).join(", "),
+        "Elevation raster": `${elevationGrid.cols} × ${elevationGrid.rows} cells`,
+        "Layers": `${mapEl.map.layers.length} (+ ${mapEl.map.basemap?.baseLayers.length ?? 0} basemap)`,
+      }),
+    });
     editor.register("settings", {
       refresh: refreshScene,
       camera: {

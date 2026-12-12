@@ -1,8 +1,8 @@
 # carto-dev-editor
 
-An in-app editor for web map projects. While the app runs on the Vite dev server, a toolbar lets you edit the app's copy, CSS, map symbology and global settings on the page. Edits show live and are staged for the session. **Save** (or Ctrl+S) writes them into the source files. Nothing of the editor reaches a production build.
+An in-app editor for web map projects. While the app runs on the Vite dev server, a toolbar lets you edit the app's copy, CSS, map symbology and global settings on the page, and watch its performance. Edits show live and are staged for the session. **Save** (or Ctrl+S) writes them into the source files. Nothing of the editor reaches a production build.
 
-Status: phase 4 of 6 (Copy, Style, Symbology and Global settings modes, for WebGL and ArcGIS maps; core, save, undo; sample apps). See [Roadmap](#roadmap).
+Status: phase 4 of 6 (Copy, Style, Symbology, Global settings and Performance modes, for WebGL and ArcGIS maps; cmocean and Scientific colour map ramps; core, save, undo; sample apps). See [Roadmap](#roadmap).
 
 ## Add it to a project
 
@@ -37,6 +37,7 @@ That's all Copy, Style and Global settings need. Symbology needs the app to desc
 - **Ignore its own map clicks and hovers while a mode is on**: `document.body.dataset.devEditorMode` is set then (e.g. `"copy"`).
 - **Keep its look in the config modules**, read when drawing, and redraw in one function (`refresh`), so the editor can change a value and call it.
 - **Draw symbol hierarchies with the resolver.** Copy `src/shared/resolve.js` into the app (it has no dependencies, so builds never depend on the editor) and work out each property with `effective([layer, group, cls], "color", { color: "lighten" })`.
+- **Draw continuous data with the colour ramps.** Copy `src/shared/ramp.js` and `src/shared/colormaps.js` into the app (no dependencies) and keep each ramp in config as `colormap: "scm/lajolla", reverseColormap: false`, plus `rampMin`, `rampMax` and `scale` (linear, log or sqrt) for a continuous layer. Draw with `rampAt(cfg.colormap, position(value, cfg), cfg.reverseColormap)`, `rampStops(cfg)` (ArcGIS colour visual variables) or `rampBytes()` (a WebGL lookup texture). Discrete classes need nothing new: Symbology writes their colours.
 - **Register what only it knows** from a dev-only import, so none of it reaches a build:
 
   ```js
@@ -44,6 +45,7 @@ That's all Copy, Style and Global settings need. Symbology needs the app to desc
     import("carto-dev-editor").then(({ editor }) => {
       editor.register("symbology", { refresh, pick, layers: [/* see src/modes/symbology.js */] });
       editor.register("settings", { refresh, fields: {/* optional */}, camera: { get } });   // see src/modes/settings.js
+      editor.register("performance", { stats: () => ({ "Draw calls": 7 }) });              // optional: see src/modes/performance.js
     });
   }
   ```
@@ -89,6 +91,14 @@ The registration format is documented at the top of `src/modes/symbology.js`, an
 
 **ArcGIS maps.** Register the `view`, and give each layer entry its ArcGIS `layer` and a `nodeFor(attributes)` that returns the config object a feature is drawn from. Clicks are then hit-tested, with no `pick` to write. Fields the hit doesn't carry are fetched once per feature. See `samples/arcgis/src/symbology.js`.
 
+**Colour ramps.** Every ramp from [cmocean](https://matplotlib.org/cmocean/) and [Scientific colour maps](https://www.fabiocrameri.ch/colourmaps/) (57: sequential, diverging and multi-sequential) is built into the editor. A ramp field shows the ramp; open it to search the list or filter by type, hover a ramp to preview it on the map, click to pick it. The arrows button reverses it.
+
+- *Continuous layers* list a `colormap` property (`{ type: "colormap" }`) with `rampMin`, `rampMax` and `scale`. It's saved as two keys, `colormap` and `reverseColormap`.
+- *Discrete classes:* any level whose children have their own colours gets a **Colour ramp** field above them, with no app code. Picking a ramp sets every class's colour from it, evenly spaced (each class's centre on the ramp), as one undo step, and keeps the ramp in the level's `colormap` key. Each class stays editable afterwards.
+- Global settings shows the same picker for any config value that's a ramp id.
+
+To update the ramps to the libraries' latest releases, run `npm run colormaps`: it downloads both packages from PyPI into a temporary folder (needs Python with pip) and rebuilds `src/shared/colormaps.js`. Copy the new file into apps that use it.
+
 **Other layers (live only).** Layers on an ArcGIS view that no entry covers are read from their renderers (unique values with or without groups, class breaks, simple) and listed under their own heading, with colour, opacity, size and outline controls. There's no config behind them, so their edits apply live but aren't staged or saved, and the next app redraw replaces them. **Copy renderer JSON** keeps a result. Clicking one of their features opens its class.
 
 ### Global settings mode
@@ -111,6 +121,17 @@ editor.register("settings", {
 });
 ```
 
+### Performance mode
+
+Live readouts, twice a second, from page load on (a small probe starts before the app):
+
+- **Frames:** fps and frame time (average, 95th percentile, worst) over the last 2 seconds, a chart of the last 240 frames against 60 and 30 fps, long tasks (50 ms or more blocking the page), and page load times. A frame-to-frame time can't go under the display's refresh, so a smooth page shows about 16.7 ms; the app's own render time, if it reports one, shows the work.
+- **Data loaded:** total size, bytes transferred and request count, by kind (code, data, images and tiles, fonts), and the five largest. The editor's own files aren't counted. Servers on other origins that don't send `Timing-Allow-Origin` (Esri's tiles, for one) hide their sizes; those requests are counted apart. On the dev server code is unbundled and uncompressed, so it's larger than in a build.
+- **App:** whatever the app reports with `editor.register("performance", { stats })`: the samples report render time, draw calls, triangles, vertex data and feature counts.
+- **Memory:** the JavaScript heap, in Chromium browsers.
+
+The list button in its header copies a text summary.
+
 ### Saving safely
 
 Each staged edit remembers the value it replaced. If the file changed since the page loaded it (for example, Claude edited it), that edit is refused instead of overwriting the change. Reload and edit again. A file the editor writes doesn't reload the page. Changes from anyone else reload as usual.
@@ -129,6 +150,12 @@ src/modes/copy.js    Copy mode
 src/modes/style.js   Style mode
 src/modes/symbology.js  Symbology mode (and its registration format)
 src/modes/settings.js   Global settings mode (and its registration format)
+src/modes/performance.js  Performance mode (and its registration format)
+src/perf-probe.js    frame and long task timing from page load (loaded before the app)
+src/ramp-picker.js   the colour ramp field
+src/shared/ramp.js   colour ramps: colours, positions on a scale, stops, gradients; apps copy this file
+src/shared/colormaps.js  cmocean and Scientific colour maps, 64 stops each (generated); apps copy this file
+scripts/build-colormaps.py  downloads both ramp libraries and rebuilds colormaps.js (npm run colormaps)
 src/config.js        config access and field controls shared by Symbology and Global settings
 src/track.js         records which config values the page reads (loaded before the app)
 src/shared/resolve.js   the symbol hierarchy resolver: apps copy this file
@@ -140,8 +167,10 @@ server/fonts.js      the Google Fonts list, and installing a family self-hosted
 src/shared/selector.js  selector normalisation shared by the page and the server
 server/css-source.js finds and rewrites style rules by selector and occurrence
 src/arcgis.js        ArcGIS hit-test picking and renderer reading for Symbology
-samples/arcgis       ArcGIS sample: 2D map (index.html) and 3D scene (scene.html), unique-value groups + class breaks
-samples/webgl        three.js sample (terrain, fat lines, point classes, lighting)
+samples/arcgis       ArcGIS sample: 2D map (index.html) and 3D scene (scene.html); unique-value groups, class breaks,
+                     continuous points (colour visual variable) and an elevation raster (MediaLayer canvas)
+samples/webgl        three.js sample: terrain as an elevation raster on a ramp texture, fat lines, point classes,
+                     continuous points, lighting
 test/                node --test
 ```
 
@@ -159,7 +188,7 @@ npm --prefix samples run arcgis
 npm --prefix samples run webgl
 ```
 
-ArcGIS runs on port 5181 (the 3D scene is at /scene.html), WebGL on 5182. The places and data in both are made up.
+ArcGIS runs on port 5181 (the 3D scene is at /scene.html), WebGL on 5182. The places and data in both are made up: the continuous values are skewed like property values (lognormal, a few very high), for testing log ramps.
 
 ## Tests
 

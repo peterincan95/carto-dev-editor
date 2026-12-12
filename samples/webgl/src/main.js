@@ -7,8 +7,9 @@ import "./style.css";
 import { STRINGS } from "./strings.js";
 import { setRich } from "./rich.js";
 import { CONFIG } from "./config.js";
-import { heightAt, makeTracks, makeSites } from "./data.js";
+import { heightAt, makeTracks, makeSites, makeReadings } from "./data.js";
 import { effective } from "./resolve.js";
+import { rampBytes, rampSteps, rampCss, rampRgbAt, position, RAMP_SCALES } from "./ramp.js";
 
 // ---------------------------------------------------------------- copy
 
@@ -48,8 +49,33 @@ const baseHeights = Float32Array.from({ length: terrainGeo.attributes.position.c
   const p = terrainGeo.attributes.position;
   return heightAt(p.getX(i), p.getZ(i));
 });
+// The terrain is an elevation raster: each vertex's height sets where it sits
+// on the colour ramp (its u), and the ramp is a 1-pixel-high texture
 const terrain = new THREE.Mesh(terrainGeo, new THREE.MeshStandardMaterial({ roughness: 0.95 }));
 scene.add(terrain);
+
+function applyTerrainRamp() {
+  const t = CONFIG.terrain;
+  const steps = Math.max(0, Math.round(t.steps ?? 0));
+  // Bands: one texel per band, not blended; smooth: 256 texels, blended
+  const width = steps || 256;
+  const data = steps
+    ? Uint8Array.from(rampSteps(t.colormap, steps, t.reverseColormap).flatMap((hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).concat(255)))
+    : rampBytes(t.colormap, t.reverseColormap, width);
+  const tex = new THREE.DataTexture(data, width, 1, THREE.RGBAFormat);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.magFilter = tex.minFilter = steps ? THREE.NearestFilter : THREE.LinearFilter;
+  tex.needsUpdate = true;
+  terrain.material.map?.dispose();
+  terrain.material.map = tex;
+  terrain.material.needsUpdate = true;
+  const uv = terrainGeo.attributes.uv;
+  for (let i = 0; i < uv.count; i++) {
+    const p = Math.max(0, Math.min(1, position(baseHeights[i], t)));
+    uv.setXY(i, steps ? p * 0.99999 : (0.5 + p * (width - 1)) / width, 0.5);
+  }
+  uv.needsUpdate = true;
+}
 
 function applyScene() {
   scene.background = new THREE.Color(CONFIG.backgroundColor);
@@ -59,7 +85,6 @@ function applyScene() {
   const az = THREE.MathUtils.degToRad(CONFIG.sunAzimuth), el = THREE.MathUtils.degToRad(CONFIG.sunElevation);
   sun.position.set(Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el)).multiplyScalar(100);
   ambient.intensity = CONFIG.ambientIntensity;
-  terrain.material.color.set(CONFIG.terrainColor);
   const pos = terrainGeo.attributes.position;
   for (let i = 0; i < pos.count; i++) pos.setY(i, baseHeights[i] * CONFIG.verticalExaggeration);
   pos.needsUpdate = true;
@@ -143,8 +168,52 @@ function buildSites() {
   }
 }
 
+// Readings: points coloured by value along a continuous ramp
+const readingData = makeReadings();
+const readings = new THREE.Points(new THREE.BufferGeometry(), new THREE.ShaderMaterial({
+  vertexShader: `
+    attribute vec3 color;
+    uniform float size;
+    varying vec3 vColor;
+    void main() {
+      vColor = color;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      gl_PointSize = size;
+    }`,
+  fragmentShader: `
+    uniform float opacity;
+    varying vec3 vColor;
+    void main() {
+      if (length(gl_PointCoord - 0.5) > 0.5) discard;
+      gl_FragColor = vec4(vColor, opacity);
+    }`,
+  uniforms: { size: { value: 1 }, opacity: { value: 1 } },
+  transparent: true,
+  depthWrite: false,
+}));
+readings.renderOrder = 1;
+scene.add(readings);
+
+function buildReadings() {
+  readings.geometry.setAttribute("position", new THREE.Float32BufferAttribute(readingData.flatMap((r) => [r.x, ground(r.x, r.z, 0.6), r.z]), 3));
+}
+function applyReadings() {
+  const r = CONFIG.readings;
+  const colors = new Float32Array(readingData.length * 3);
+  readingData.forEach((d, i) => {
+    // sRGB ramp colours into the linear space the shader writes in
+    const c = new THREE.Color().setRGB(...rampRgbAt(r.colormap, position(d.value, r), r.reverseColormap).map((v) => v / 255), THREE.SRGBColorSpace);
+    colors.set([c.r, c.g, c.b], i * 3);
+  });
+  readings.geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+  readings.material.uniforms.size.value = r.size * renderer.getPixelRatio();
+  readings.material.uniforms.opacity.value = r.opacity;
+}
+
 // Symbology from CONFIG: a class's own value, else its layer's
 function applySymbology() {
+  applyTerrainRamp();
+  applyReadings();
   const pr = renderer.getPixelRatio();
   for (const obj of trackObjects) {
     const { chain } = trackClasses().find(({ c }) => c.id === obj.userData.cls);
@@ -176,9 +245,23 @@ function legendItems(listId, items, kind) {
 function renderLegend() {
   legendItems("legend-tracks", trackClasses().map(({ chain, c }) => ({ c, color: trackStyle(chain).color })), "line");
   legendItems("legend-sites", CONFIG.sites.classes.map((c) => ({ c, color: c.color })), "point");
+  rampLegend("legend-readings", CONFIG.readings);
+  rampLegend("legend-terrain", CONFIG.terrain);
+}
+
+const number = new Intl.NumberFormat(undefined, { maximumSignificantDigits: 3 });
+// A continuous ramp: its gradient (banded when it has steps), and the values at its two ends
+function rampLegend(id, cfg) {
+  const el = document.getElementById(id);
+  el.innerHTML = `<div class="legend-ramp-bar"></div><div class="legend-ramp-ends"><span></span><span></span></div>`;
+  el.firstChild.style.background = rampCss(cfg.colormap, cfg.reverseColormap, cfg.steps ?? 0);
+  const [a, b] = el.querySelectorAll(".legend-ramp-ends span");
+  a.textContent = number.format(cfg.rampMin);
+  b.textContent = number.format(cfg.rampMax);
 }
 document.getElementById("count-tracks").textContent = trackData.length;
 document.getElementById("count-sites").textContent = siteData.length;
+document.getElementById("count-readings").textContent = readingData.length;
 
 // ---------------------------------------------------------------- loop
 
@@ -204,14 +287,31 @@ renderer.setAnimationLoop(() => {
   if (playing) progress = (progress + (dt * CONFIG.playSpeed) / 10) % 1;
   for (const obj of trackObjects) obj.geometry.instanceCount = Math.ceil(obj.userData.total * (0.15 + 0.85 * progress));
   controls.update();
+  // The CPU time render() takes, smoothed (for the dev editor's Performance mode)
+  const t0 = performance.now();
   renderer.render(scene, camera);
+  renderMs += (performance.now() - t0 - renderMs) * 0.1;
 });
+let renderMs = 0;
+
+// Bytes of vertex data and textures the scene holds on the GPU
+function gpuBytes() {
+  let buffers = 0, textures = 0;
+  const seenTex = new Set();
+  scene.traverse((o) => {
+    for (const a of Object.values(o.geometry?.attributes ?? {})) buffers += a.array?.byteLength ?? a.data?.array?.byteLength ?? 0;
+    const tex = o.material?.map;
+    if (tex?.image?.data && !seenTex.has(tex)) { seenTex.add(tex); textures += tex.image.data.byteLength; }
+  });
+  return { buffers, textures };
+}
 
 // Rebuild after CONFIG changes (the editor's scene and symbology modes will call this)
 export function refreshAll() {
   applyScene();
   buildTracks();
   buildSites();
+  buildReadings();
   applySymbology();
 }
 
@@ -251,11 +351,46 @@ function pick(event) {
       if (d <= reach && (!best || d < best.d)) best = { d, node: c };
     }
   }
-  return best ? { layer: "tracks", node: best.node } : null;
+  if (best) return { layer: "tracks", node: best.node };
+  // Readings, then the terrain under the pointer
+  const reach = CONFIG.readings.size / 2 + 3;
+  for (const r of readingData) {
+    const [sx, sy, sz] = toScreen(r.x, ground(r.x, r.z, 0.6), r.z);
+    if (sz < 1 && Math.hypot(sx - px, sy - py) <= reach) return { layer: "readings", node: CONFIG.readings };
+  }
+  const rect = canvas.getBoundingClientRect();
+  raycaster.setFromCamera(new THREE.Vector2(((px - rect.left) / rect.width) * 2 - 1, -((py - rect.top) / rect.height) * 2 + 1), camera);
+  return raycaster.intersectObject(terrain).length ? { layer: "terrain", node: CONFIG.terrain } : null;
 }
+const raycaster = new THREE.Raycaster();
+
+// A continuous ramp's fields in the editor
+const rampProps = (min, max, step) => ({
+  colormap: { type: "colormap", label: "Colour ramp" },
+  scale: { type: "select", options: RAMP_SCALES },
+  rampMin: { type: "number", min, max, step, label: "Ramp start" },
+  rampMax: { type: "number", min, max, step, label: "Ramp end" },
+});
 
 if (import.meta.env.DEV) {
   import("carto-dev-editor").then(({ editor }) => {
+    const kb = (n) => `${(n / 1024).toFixed(0)} KB`;
+    editor.register("performance", {
+      stats: () => {
+        const { render, memory } = renderer.info;
+        const gpu = gpuBytes();
+        return {
+          "Render time (CPU)": `${renderMs.toFixed(2)} ms`,
+          "Draw calls": render.calls,
+          "Triangles": render.triangles,
+          "Points": render.points,
+          "Geometries": memory.geometries,
+          "Vertex data": kb(gpu.buffers),
+          "Textures": `${memory.textures} (${kb(gpu.textures)})`,
+          "Tracks, sites, readings": `${trackData.length}, ${siteData.length}, ${readingData.length}`,
+        };
+      },
+    });
     editor.register("settings", {
       refresh: refreshAll,
       fields: {
@@ -314,6 +449,27 @@ if (import.meta.env.DEV) {
             label: (c) => STRINGS.legend.classes[c.id],
             own: ["color", "size", "outlineColor"],
           },
+        },
+        {
+          id: "readings",
+          label: STRINGS.legend.readings,
+          node: CONFIG.readings,
+          props: {
+            ...rampProps(0, 1000, 1),
+            size: { type: "number", min: 1, max: 20, step: 0.5, unit: "px" },
+            opacity: { type: "opacity" },
+          },
+          own: ["colormap", "scale", "rampMin", "rampMax", "size", "opacity"],
+        },
+        {
+          id: "terrain",
+          label: STRINGS.legend.terrain,
+          node: CONFIG.terrain,
+          props: {
+            ...rampProps(-10, 10, 0.1),
+            steps: { type: "number", min: 0, max: 20, step: 1, label: "Bands (0 for smooth)" },
+          },
+          own: ["colormap", "scale", "rampMin", "rampMax", "steps"],
         },
       ],
     });

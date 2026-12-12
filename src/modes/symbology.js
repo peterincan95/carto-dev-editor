@@ -52,11 +52,24 @@
 //
 // A property a level lists that a level above also lists is inherited unless
 // set; one only it lists is its own. Field types: color, opacity, number,
-// boolean, select ({ options }), text.
+// boolean, select ({ options }), text, colormap.
+//
+// Colour ramps (cmocean and Scientific colour maps, src/shared/ramp.js):
+// - A continuous layer lists a `colormap` prop ({ type: "colormap" }); it's
+//   stored as two keys, colormap and reverseColormap, and the app draws with
+//   rampAt(colormap, position(value, node), reverseColormap). List its
+//   rampMin, rampMax and scale too.
+// - Any level whose children have their own colour (discrete classes) gets a
+//   "Colour ramp" picker: choosing a ramp sets every child's colour from it,
+//   evenly spaced, as one undo step. The ramp is kept in the level's
+//   colormap key (rampKey on the layer to change it), and each class's colour
+//   stays editable. The app needs nothing new for this.
 import { h, icon, iconButton } from "../ui.js";
 import { createConfigAccess, control, humanize, pathText } from "../config.js";
 import { effective, deriveOf, OPS } from "../shared/resolve.js";
 import { arcgisPick, readLayer, setLive, getLive, mapLayers } from "../arcgis.js";
+import { rampSteps, rampCss } from "../shared/ramp.js";
+import { reverseKeyOf, rampEdits, rampValueOf } from "../ramp-picker.js";
 
 const DERIVE_DEFAULT = { lighten: 0.25, scale: 1.25, offset: 1 };
 const DERIVE_RANGE = {
@@ -114,7 +127,16 @@ export const symbologyMode = {
     };
     const value = (node, prop) => effective(node.chain, prop, node.layer.derive);
     const ownCount = (node) => (node.desc.own ?? []).filter((p) => inheritable(node, p) && (node.obj[p] !== undefined || (deriveOf(node.layer.derive, p) && node.obj[deriveOf(node.layer.derive, p).key] !== undefined))).length;
-    const swatchOf = (node) => (node.layer.props.color ? value(node, "color") : null);
+    // A colour's swatch, or a continuous ramp's gradient
+    const rampPropOf = (node) => (node.desc.own ?? []).find((p) => node.layer.props[p]?.type === "colormap");
+    const swatchOf = (node) => {
+      if (node.layer.props.color) return value(node, "color");
+      const rp = rampPropOf(node);
+      if (!rp || !node.obj[rp]) return null;
+      const def = node.layer.props[rp];
+      return rampCss(node.obj[rp], !!node.obj[reverseKeyOf(rp, def)], node.obj.steps ?? 0);
+    };
+    const swatchEl = (sw) => h("span", { class: "ed-swatch", "data-ramp": sw.startsWith("linear-gradient") || null, style: `background:${sw}` });
 
     // ---- layers read live from the ArcGIS view (not registered)
     function liveLayers() {
@@ -142,7 +164,7 @@ export const symbologyMode = {
           h("button", {
             type: "button", class: "ed-tree-row", style: `padding-left:${8 + depth * 16}px`, onclick: () => show(node),
           },
-          sw ? h("span", { class: "ed-swatch", style: `background:${sw}` }) : icon(depth ? "dot" : "layers", 14),
+          sw ? swatchEl(sw) : icon(depth ? "dot" : "layers", 14),
           h("span", { class: "ed-tree-label" }, node.label),
           n ? h("span", { class: "ed-tag", title: "Properties this level sets or derives itself" }, `own ${n}`) : null,
           icon("next", 14)),
@@ -190,7 +212,15 @@ export const symbologyMode = {
     }
 
     function nodeView(node) {
-      const fields = (node.desc.own ?? []).map((prop) => field(node, prop));
+      const own = node.desc.own ?? [];
+      const isRamp = (p) => node.layer.props[p]?.type === "colormap";
+      const reverseKeys = new Set(own.filter(isRamp).map((p) => reverseKeyOf(p, node.layer.props[p])));
+      const fields = own.filter((p) => !reverseKeys.has(p)).map((prop) => (isRamp(prop) ? rampField(node, prop, node.layer.props[prop]) : field(node, prop)));
+      // Discrete classes with their own colours: a ramp to set them from
+      const classColours = node.children.length && node.desc.children?.own?.includes("color");
+      const autoRamp = classColours && !own.some(isRamp)
+        ? rampField(node, node.layer.rampKey ?? "colormap", { type: "colormap", label: "Colour ramp", placeholder: "Set the colours from a ramp" })
+        : null;
       const crumbs = [];
       for (let p = node.parent; p; p = p.parent) crumbs.unshift(p);
       return [
@@ -199,19 +229,72 @@ export const symbologyMode = {
             h("button", { type: "button", class: "ed-crumb", onclick: () => show(p) }, p.label)]))
           : null,
         ...fields,
+        autoRamp,
         node.children.length
           ? [h("h3", { class: "ed-section-title" }, `${humanize(node.desc.children.key)} (${node.children.length})`),
             h("div", { class: "ed-rows" }, node.children.map((c) => {
               const sw = swatchOf(c);
               const n = ownCount(c);
               return h("button", { type: "button", class: "ed-tree-row", onclick: () => show(c) },
-                sw ? h("span", { class: "ed-swatch", style: `background:${sw}` }) : icon("dot", 14),
+                sw ? swatchEl(sw) : icon("dot", 14),
                 h("span", { class: "ed-tree-label" }, c.label),
                 n ? h("span", { class: "ed-tag" }, `own ${n}`) : null,
                 icon("next", 14));
             }))]
           : null,
       ];
+    }
+
+    // A colour ramp: the ramp and reverse keys on this node, and when its
+    // children have their own colours, those colours, evenly spaced on it
+    function rampField(node, key, def) {
+      const label = def.label ?? humanize(key);
+      const kids = node.desc.children?.own?.includes("color") ? node.children : [];
+      const dkey = deriveOf(node.layer.derive, "color")?.key;
+      const rk = reverseKeyOf(key, def);
+      const pathsTouched = () => [
+        [...node.path, key], [...node.path, rk],
+        ...kids.flatMap((c) => [[...c.path, "color"], ...(dkey ? [[...c.path, dkey]] : [])]),
+      ];
+      // Every value a change can touch, as it was before it (undefined: not there)
+      let before = new Map();
+      const snap = () => {
+        before = new Map(pathsTouched().map((p) => {
+          const parent = cfg.get(node.file, p.slice(0, -1));
+          return [pathText(p), { path: p, value: parent && p.at(-1) in parent ? parent[p.at(-1)] : undefined }];
+        }));
+      };
+      snap();
+      const restore = () => before.forEach(({ path, value }) => cfg.set(node.file, path, value));
+      const editsFor = (v) => {
+        const out = rampEdits(node.obj, node.path, key, def, v);
+        if (kids.length) {
+          const colors = rampSteps(v.id, kids.length, v.reverse);
+          kids.forEach((c, i) => {
+            out.push({ path: [...c.path, "color"], to: colors[i] });
+            if (dkey && dkey in c.obj) out.push({ path: [...c.path, dkey], to: undefined });
+          });
+        }
+        return out.map((e) => ({ file: node.file, ...e }));
+      };
+      // The bar shows bands for classes, or for a layer drawn in bands (a steps key)
+      const ctl = control({ ...def, steps: () => kids.length || Math.round(node.obj.steps ?? 0) }, rampValueOf(node.obj, key, def), {
+        onInput: (v) => {
+          restore();
+          if (v.id) editsFor(v).forEach((e) => cfg.set(e.file, e.path, e.to));
+          cfg.refreshApp();
+        },
+        onChange: (v) => {
+          restore();
+          const edits = editsFor(v).map((e) => ({ ...e, from: before.get(pathText(e.path))?.value }));
+          cfg.commit(`${node.label} ${label.toLowerCase()}`, edits);
+          snap();
+        },
+      });
+      return h("div", { class: "ed-field", "data-state": "own" },
+        h("div", { class: "ed-field-head" }, h("span", { class: "ed-field-label", title: `${pathText([...node.path, key])} in ${node.file}` }, label)),
+        ctl.el,
+        kids.length ? h("p", { class: "ed-note" }, `Sets the colours of the ${kids.length} ${humanize(node.desc.children.key).toLowerCase()} below, evenly spaced along the ramp. Each stays editable.`) : null);
     }
 
     // One property of a node: its control, and for an inherited one, how it gets its value

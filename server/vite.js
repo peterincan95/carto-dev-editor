@@ -73,6 +73,8 @@ export default function devEditor(options = {}) {
       if (id === `\0${TRACK}`) {
         const config = mods(opts.config, "config");
         return [
+          `import { startProbe } from ${JSON.stringify(slash(path.join(PKG, "src/perf-probe.js")))};`,
+          "startProbe();",
           `import { trackConfig } from ${JSON.stringify(slash(path.join(PKG, "src/track.js")))};`,
           ...config.map(imp),
           `trackConfig([${config.map(({ f, name }) => `{ file: ${JSON.stringify(f)}, module: ${name} }`).join(", ")}]);`,

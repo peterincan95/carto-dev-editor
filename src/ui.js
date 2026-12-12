@@ -38,6 +38,8 @@ const ICONS = {
   book: "M5 4h10a4 4 0 0 1 4 4v12H9a4 4 0 0 1-4-4zM5 16a4 4 0 0 1 4-4h10",
   globe: "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18",
   camera: "M4 8h3l2-3h6l2 3h3v11H4zM12 10a3 3 0 1 0 0 6a3 3 0 1 0 0-6",
+  swap: "M4 8h15l-4-4M20 16H5l4 4",
+  gauge: "M3.5 17a8.5 8.5 0 1 1 17 0M12 17l4.5-5.5M6.2 11.2l1.4 1M12 8.5v1.6M17.8 11.2l-1.4 1",
 };
 
 export function icon(name, size = 20) {

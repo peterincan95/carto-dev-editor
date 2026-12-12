@@ -32,6 +32,30 @@ export const CONFIG = {
     ],
   },
 
+  // Parcels: points shaded by value on a continuous colour ramp
+  parcels: {
+    colormap: "scm/lipari",
+    reverseColormap: false,
+    scale: "log",         // linear, log or sqrt
+    rampMin: 60000,       // $: values below take the low end's colour
+    rampMax: 3000000,     // $
+    size: 5,              // px
+    opacity: 0.85,
+    outlineColor: "#ffffff",
+    outlineWidth: 0.25,   // px
+  },
+
+  // Elevation: a raster grid shaded on a colour ramp
+  elevation: {
+    colormap: "scm/devon",
+    reverseColormap: false,
+    scale: "linear",      // linear, log or sqrt
+    rampMin: 0,           // m
+    rampMax: 1100,        // m
+    steps: 0,             // 0 for a smooth ramp, or a number of bands
+    opacity: 1,
+  },
+
   // 3D scene (scene.html)
   scene: {
     basemap: "topo-vector",

@@ -44,3 +44,19 @@ export function makeSites(classes, count = 28) {
     return p;
   });
 }
+
+// A normal deviate from two uniform ones (Box–Muller)
+const normal = (rand) => Math.sqrt(-2 * Math.log(1 - rand())) * Math.cos(2 * Math.PI * rand());
+
+/**
+ * Sensor readings: points with a value, skewed (lognormal, a few very high)
+ * and higher on the high ground.
+ */
+export function makeReadings(count = 700) {
+  const rand = random(17);
+  return Array.from({ length: count }, () => {
+    const x = (rand() - 0.5) * 84, z = (rand() - 0.5) * 84;
+    const value = 10 ** (1.2 + 0.16 * heightAt(x, z) + 0.35 * normal(rand));
+    return { x, z, value: Math.round(value * 10) / 10 };
+  });
+}
