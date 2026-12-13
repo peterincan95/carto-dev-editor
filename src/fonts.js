@@ -103,10 +103,13 @@ const variantLabel = (v) => `${parseInt(v, 10)}${v.endsWith("i") ? " italic" : "
  * A row of font buttons for the font stacks in getText(); replace(start, end,
  * text) edits the text. whole: the text is a value on its own (a custom
  * property's), not declarations. refresh() after the text was typed.
+ * chips: false hides the row of buttons; toggle() opens and closes the picker
+ * for the first stack instead, and onToggle(open) hears about it.
  */
-export function fontStrip({ getText, replace, ui, whole = false, name = "font" }) {
+export function fontStrip({ getText, replace, ui, whole = false, name = "font", chips = true, onToggle = () => {} }) {
   const row = h("div", { class: "ed-fonts" });
   const panel = h("div", { class: "ed-font-panel", hidden: true });
+  panel.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.stopPropagation(); close(); } });
   let items = [];
   let openIndex = -1;
 
@@ -119,6 +122,7 @@ export function fontStrip({ getText, replace, ui, whole = false, name = "font" }
 
   function refresh() {
     items = stacks();
+    if (!chips) { if (openIndex >= items.length) close(); return; }
     row.replaceChildren(...(items.length ? [h("span", { class: "ed-vars-label" }, "fonts"), ...items.map((item, i) => {
       const first = parseStack(item.value)[0] ?? item.value;
       return h("button", {
@@ -131,10 +135,12 @@ export function fontStrip({ getText, replace, ui, whole = false, name = "font" }
   }
 
   function close() {
+    const was = openIndex >= 0;
     openIndex = -1;
     panel.hidden = true;
     panel.replaceChildren();
     refresh();
+    if (was) onToggle(false);
   }
 
   // Write a new stack into the text
@@ -281,8 +287,17 @@ export function fontStrip({ getText, replace, ui, whole = false, name = "font" }
     renderResults();
     refresh();
     search.focus();
+    onToggle(true);
   }
 
   refresh();
-  return { el: h("div", {}, row, panel), refresh };
+  return {
+    el: h("div", {}, row, panel),
+    refresh,
+    toggle() {
+      if (openIndex >= 0) return close();
+      refresh();
+      if (items.length) openPicker(0);
+    },
+  };
 }

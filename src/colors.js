@@ -1,26 +1,10 @@
-// Colour swatches for CSS text: one per colour value (hex, rgb(), rgba(),
-// hsl(), hsla(), gradients included), in the order they appear. Click a
-// swatch to pick a new colour; it replaces that value in the text in the same
-// format, keeping its transparency (the picker has none).
-import { h } from "./ui.js";
-
-const COLOR = /#[0-9a-f]{8}\b|#[0-9a-f]{6}\b|#[0-9a-f]{3,4}\b|\b(?:rgba?|hsla?)\([^()]*\)/gi;
-
-// Colour values in some CSS text, outside comments: [{ start, end, text }]
-export function findColors(text) {
-  const comments = [...text.matchAll(/\/\*[\s\S]*?\*\//g)].map((m) => [m.index, m.index + m[0].length]);
-  const inComment = (i) => comments.some(([a, b]) => i >= a && i < b);
-  const out = [];
-  for (const m of text.matchAll(COLOR)) {
-    if (inComment(m.index) || !CSS.supports("color", m[0])) continue;
-    out.push({ start: m.index, end: m.index + m[0].length, text: m[0] });
-  }
-  return out;
-}
+// Colours for the colour picker: turn any CSS colour
+// into #rrggbb for the picker, and write a picked colour back in the
+// original's format, keeping its transparency (the picker has none).
 
 // Any CSS colour as #rrggbb (the browser does the parsing)
 const ctx = document.createElement("canvas").getContext("2d");
-function toHex(color) {
+export function toHex(color) {
   ctx.fillStyle = "#000";
   ctx.fillStyle = color;
   const v = ctx.fillStyle;   // "#rrggbb", or "rgba(r, g, b, a)" when transparent
@@ -49,6 +33,7 @@ function hslOf([r, g, b]) {
 
 // `hex` (#rrggbb) written like `original`, with the original's transparency
 export function formatLike(original, hex) {
+  if (!original.startsWith("#") && !original.includes("(")) return hex;   // a named colour
   const upper = /[A-F]/.test(original) && !/[a-f]/.test(original);
   if (original.startsWith("#")) {
     const n = original.length - 1;
@@ -74,49 +59,4 @@ export function formatLike(original, hex) {
     return alpha == null ? `${base}(${parts.join(", ")})` : `${base}a(${parts.join(", ")}, ${alpha})`;
   }
   return `${fn}(${parts.join(" ")}${alpha == null ? "" : ` / ${alpha}`})`;
-}
-
-// The property a position in a declaration block belongs to
-function propertyAt(text, i) {
-  const before = text.slice(0, i);
-  const start = Math.max(before.lastIndexOf(";"), before.lastIndexOf("{"), before.lastIndexOf("\n")) + 1;
-  const m = before.slice(start).match(/^\s*([\w-]+)\s*:/);
-  return m ? m[1] : "";
-}
-
-// A row of swatches for the colours in getText(). replace(start, end, text)
-// edits the text; the row keeps its swatches while a picker is open, and
-// refresh() rebuilds it after the text was typed.
-export function colorStrip({ getText, replace, label = "colour" }) {
-  const row = h("div", { class: "ed-colors" });
-  let items = [];
-
-  function swatch(item) {
-    const input = h("input", { type: "color", class: "ed-cswatch-input", value: toHex(item.text), tabindex: -1 });
-    const sw = h("label", { class: "ed-cswatch" }, input);
-    const paint = () => {
-      sw.style.setProperty("--c", item.text);
-      const prop = propertyAt(getText(), item.start);
-      sw.title = `${prop ? `${prop}: ` : ""}${item.text}`;
-    };
-    paint();
-    input.addEventListener("input", () => {
-      const text = formatLike(item.text, input.value);
-      const delta = text.length - item.text.length;
-      replace(item.start, item.end, text);
-      item.text = text;
-      item.end += delta;
-      // Later colours moved along
-      for (const other of items) if (other.start > item.start) { other.start += delta; other.end += delta; }
-      paint();
-    });
-    return sw;
-  }
-
-  function refresh() {
-    items = findColors(getText());
-    row.replaceChildren(...(items.length ? [h("span", { class: "ed-vars-label" }, label), ...items.map(swatch)] : []));
-  }
-  refresh();
-  return { el: row, refresh };
 }

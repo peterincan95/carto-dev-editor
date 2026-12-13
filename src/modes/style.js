@@ -1,6 +1,8 @@
-// Style mode: click an element to edit the stylesheet rules that style it,
-// as CSS text. Edits show live; Apply stages them, and Save writes each rule's
-// body into its stylesheet (comments kept).
+// Style mode: click an element to edit the stylesheet rules that style it.
+// Each rule is a list of declarations, each value in boxes (src/declarations.js:
+// scrub numbers, pick colours and keywords, search for a property to add), or
+// as text with the code button. Edits show live; Apply stages them, and Save
+// writes each rule's body into its stylesheet (comments kept).
 //
 // The popup shows, for the element picked:
 // - where it sits (its parents, as a breadcrumb: click one to edit that instead);
@@ -10,17 +12,17 @@
 //   font...), collapsed, since they often explain how text looks;
 // - New rule: write a rule with a selector of your own, added at the end of the
 //   stylesheet when saved.
-// A font-family (or a --*font* variable) gets a fonts button: search project,
-// system and Google fonts, put one first or add it as a fallback, and install
-// a Google Font into the project, self-hosted (src/fonts.js).
+// A font-family (or a --*font* variable) has a dropdown for the font picker:
+// search project, system and Google fonts, put one first or add it as a
+// fallback, and install a Google Font into the project, self-hosted (src/fonts.js).
 //
-// Click a custom property (the --ink in var(--ink)) to see where it's defined
-// and edit its value there. Each colour has a swatch: click it to pick another.
+// Click a custom property (under a rule, the --ink it uses) to see where it's
+// defined and edit its value there.
 //
 // Only the stylesheets in the plugin's `css` option are shown and edited.
 import { h, icon, iconButton, request } from "../ui.js";
-import { colorStrip } from "../colors.js";
-import { fontStrip } from "../fonts.js";
+import { declarationEditor, valueBoxes } from "../declarations.js";
+import { dropEmpty } from "../css-values.js";
 import { normSelector } from "../shared/selector.js";
 
 const stripComments = (s) => s.replace(/\/\*[\s\S]*?\*\//g, "");
@@ -175,50 +177,44 @@ export const styleMode = {
       const touched = new Map();   // rule -> its cssText before any variable edit (to cancel)
       const varPanel = h("div", { class: "ed-var-panel" });
 
-      // An editable rule: textarea, colour swatches, the variables it uses
+      // An editable rule: declaration rows (or its text), and the variables it uses
       function ruleEditor(r, source, tags = []) {
         const original = r.rule.style.cssText;
-        const area = h("textarea", { class: "ed-code", spellcheck: false });
-        area.value = source ?? original.replace(/;\s*/g, ";\n").trim();
-        area.rows = Math.min(14, area.value.split("\n").length + 1);
-        const ed = { r, original, source, area, dirty: false, editable: source != null };
-        ed.update = (fromSwatch = false) => {
+        const ed = { r, original, source, dirty: false, editable: source != null, text: source ?? original.replace(/;\s*/g, ";\n").trim() };
+        const area = h("textarea", { class: "ed-code", spellcheck: false, readOnly: !ed.editable, hidden: ed.editable });
+        area.value = ed.text;
+        const fitArea = () => { area.rows = Math.min(14, area.value.split("\n").length + 1); };
+        fitArea();
+        ed.update = () => {
           ed.dirty = true;
-          r.rule.style.cssText = stripComments(area.value);
+          r.rule.style.cssText = stripComments(ed.text);
           refreshVars(ed);
-          if (!fromSwatch) { ed.colors?.refresh(); ed.fonts?.refresh(); }
         };
-        area.addEventListener("input", () => ed.update());
-        if (ed.editable) {
-          ed.colors = colorStrip({
-            getText: () => area.value,
-            replace: (start, end, text) => {
-              area.value = area.value.slice(0, start) + text + area.value.slice(end);
-              ed.update(true);
-            },
-          });
-          ed.fonts = fontStrip({
-            ui,
-            getText: () => area.value,
-            replace: (start, end, text) => {
-              area.value = area.value.slice(0, start) + text + area.value.slice(end);
-              ed.update(true);
-              ed.colors?.refresh();
-            },
-          });
-        } else area.readOnly = true;
+        area.addEventListener("input", () => { ed.text = area.value; ed.update(); });
         area.addEventListener("click", () => {
           if (area.selectionStart !== area.selectionEnd) return;
           const name = varAt(area.value, area.selectionStart);
           if (name) showVar(name, ed);
         });
+        ed.decls = ed.editable ? declarationEditor({ text: ed.text, ui, el, onChange: (t) => { ed.text = t; ed.update(); } }) : null;
+        // Show the text in both views after a change made from outside them
+        ed.render = () => { area.value = ed.text; fitArea(); ed.decls?.setText(ed.text); };
+        // The code button: edit the rule as text, comments and all
+        const asText = ed.editable ? iconButton("code", "Edit as text", () => {
+          const text = area.hidden;
+          area.hidden = !text;
+          ed.decls.el.hidden = text;
+          asText.setAttribute("aria-pressed", String(text));
+          if (text) { area.value = ed.text; fitArea(); area.focus(); } else ed.decls.setText(ed.text);
+        }, { class: "ed-icon-btn ed-rule-mode", "aria-pressed": "false" }) : null;
         ed.vars = h("div", { class: "ed-vars" });
         ed.section = h("section", { class: "ed-rule", "data-inactive": r.active === false || null },
           h("div", { class: "ed-rule-head" },
             h("span", { class: "ed-rule-selector" }, r.selector),
-            ...tags.map(([text, kind]) => h("span", { class: "ed-tag", "data-kind": kind }, text))),
+            ...tags.map(([text, kind]) => h("span", { class: "ed-tag", "data-kind": kind }, text)),
+            asText),
           r.context ? h("div", { class: "ed-rule-context" }, r.context, files.length > 1 ? ` · ${r.file}` : "") : files.length > 1 ? h("div", { class: "ed-rule-context" }, r.file) : null,
-          area, ed.colors?.el, ed.fonts?.el, ed.vars,
+          ed.decls?.el, area, ed.vars,
           ed.editable ? null : h("p", { class: "ed-note" }, "Couldn't find this rule in the file, so it can't be saved."));
         refreshVars(ed);
         editors.push(ed);
@@ -226,7 +222,7 @@ export const styleMode = {
       }
 
       function refreshVars(ed) {
-        const names = varsUsed(ed.area.value);
+        const names = varsUsed(ed.text);
         ed.vars.replaceChildren(...(names.length ? [h("span", { class: "ed-vars-label" }, "var"), ...names.map((n) => varLink(n, ed))] : []));
       }
       function varLink(name, near) {
@@ -247,41 +243,20 @@ export const styleMode = {
           const key = `${keyOf(def)}|${name}`;
           const inPopup = editors.find((e) => e.r.rule === def.rule);
           const current = varEdits.get(key)?.value ?? def.rule.style.getPropertyValue(name).trim();
-          const input = h("input", { type: "text", class: "ed-input", value: current, spellcheck: false });
           const editable = inPopup ? inPopup.editable : defBodies[i] != null;
-          const colors = editable
-            ? colorStrip({
-              getText: () => input.value,
-              replace: (start, end, text) => {
-                input.value = input.value.slice(0, start) + text + input.value.slice(end);
-                onValue(true);
-              },
-            })
-            : null;
-          const fonts = editable && /font/i.test(name)
-            ? fontStrip({
-              ui, whole: true, name,
-              getText: () => input.value,
-              replace: (start, end, text) => {
-                input.value = input.value.slice(0, start) + text + input.value.slice(end);
-                onValue(true);
-              },
-            })
-            : null;
+          const boxes = valueBoxes({ prop: name, value: current, ui, readOnly: !editable, onChange: (v) => onValue(v) });
           const nested = h("div", { class: "ed-vars" });
           const showNested = (v) => {
             const names = varsUsed(`x:${v}`).filter((n) => n !== name);
             nested.replaceChildren(...(names.length ? [h("span", { class: "ed-vars-label" }, "var"), ...names.map((n) => varLink(n, near))] : []));
           };
           showNested(current);
-          input.addEventListener("input", () => onValue(false));
-          function onValue(fromSwatch) {
-            const v = input.value;
-            if (!fromSwatch) { colors?.refresh(); fonts?.refresh(); }
+          function onValue(v) {
             showNested(v);
             if (inPopup) {
-              inPopup.area.value = setDeclaration(inPopup.area.value, name, v);
+              inPopup.text = setDeclaration(inPopup.text, name, v);
               inPopup.update();
+              inPopup.render();
               return;
             }
             if (!touched.has(def.rule)) touched.set(def.rule, def.rule.style.cssText);
@@ -290,11 +265,11 @@ export const styleMode = {
             varEdits.set(key, e);
             def.rule.style.setProperty(name, v);
           }
-          if (!editable) input.readOnly = true;
           return h("div", { class: "ed-var-def" },
             h("div", { class: "ed-rule-head" }, h("span", { class: "ed-rule-selector" }, def.selector),
               def.context ? h("span", { class: "ed-rule-context" }, def.context) : null),
-            input, colors?.el, fonts?.el, nested);
+            h("div", { class: "ed-decl" }, h("span", { class: "ed-decl-name" }, name), h("span", { class: "ed-decl-punct" }, ":"), boxes.el),
+            boxes.below, nested);
         });
         varPanel.replaceChildren(
           h("div", { class: "ed-var-head" },
@@ -342,7 +317,7 @@ export const styleMode = {
                   h("span", { class: "ed-row-meta" }, props.join(", ")));
                 row.addEventListener("click", async () => {
                   const existing = editors.find((e) => e.r.rule === r.rule);
-                  if (existing) return existing.area.focus();
+                  if (existing) return existing.section.scrollIntoView({ block: "nearest" });
                   let body;
                   try { [body] = await sources([r]); } catch (err) { return ui.toast(err.message, "error"); }
                   row.replaceWith(ruleEditor(r, body).section);
@@ -359,9 +334,8 @@ export const styleMode = {
         const fileSel = files.length > 1
           ? h("select", { class: "ed-input", "aria-label": "Stylesheet" }, files.map((f) => h("option", { value: f, selected: f === file || null }, f)))
           : null;
-        const area = h("textarea", { class: "ed-code", rows: 4, spellcheck: false, placeholder: "property: value;" });
         const status = h("p", { class: "ed-note" });
-        const nr = { sel, area, fileSel, rule: null, sheet: null, file };
+        const nr = { sel, fileSel, rule: null, sheet: null, file, text: "" };
         const place = () => {
           nr.remove();
           nr.file = fileSel?.value ?? file;
@@ -372,7 +346,7 @@ export const styleMode = {
           try {
             nr.sheet.insertRule(`${s} {}`, nr.sheet.cssRules.length);
             nr.rule = nr.sheet.cssRules[nr.sheet.cssRules.length - 1];
-            nr.rule.style.cssText = stripComments(area.value);
+            nr.rule.style.cssText = stripComments(nr.text);
             try { status.textContent = el.matches(s) ? "" : "This selector doesn't match the picked element."; } catch { /* ok */ }
           } catch {
             status.textContent = "Not a valid selector.";
@@ -387,20 +361,17 @@ export const styleMode = {
         };
         sel.addEventListener("input", place);
         fileSel?.addEventListener("change", place);
-        const applyText = () => { if (nr.rule) nr.rule.style.cssText = stripComments(area.value); };
-        const fonts = fontStrip({
-          ui,
-          getText: () => area.value,
-          replace: (start, end, text) => { area.value = area.value.slice(0, start) + text + area.value.slice(end); applyText(); },
+        const decls = declarationEditor({
+          text: "", ui, el,
+          onChange: (t) => { nr.text = t; if (nr.rule) nr.rule.style.cssText = stripComments(t); },
         });
-        area.addEventListener("input", () => { applyText(); fonts.refresh(); });
         place();
         newRules.push(nr);
         const section = h("section", { class: "ed-rule ed-rule-new" },
           h("div", { class: "ed-rule-head" }, h("span", { class: "ed-tag" }, "new rule")),
-          sel, fileSel, area, fonts.el, status);
+          sel, fileSel, decls.el, status);
         popup.el.querySelector(".ed-popup-body").prepend(section);
-        area.focus();
+        decls.openSearch();
       }
 
       const popup = ui.popup.open({
@@ -413,7 +384,7 @@ export const styleMode = {
         body: [
           crumbs,
           ...(matched.length
-            ? [h("p", { class: "ed-note" }, "Click a --variable to see where it's defined."), ...matchedSections]
+            ? matchedSections
             : [h("p", { class: "ed-note" }, "No rules in the editable stylesheets match this element. Pick a parent above, or add a new rule (+).")]),
           inheritedEl,
         ],
@@ -433,8 +404,10 @@ export const styleMode = {
           const staged = new Map();   // rule -> body after this popup's rule edits
           for (const e of editors) {
             if (!e.dirty || !e.editable) continue;
-            changes.push(ruleChange(e.r, e.source, e.area.value));
-            staged.set(e.r.rule, e.area.value);
+            const body = dropEmpty(e.text);
+            if (body === e.source) continue;
+            changes.push(ruleChange(e.r, e.source, body));
+            staged.set(e.r.rule, body);
           }
           // Variable edits, grouped by the rule that defines them
           const byRule = new Map();
@@ -452,7 +425,8 @@ export const styleMode = {
           // New rules: added at the end of their stylesheet when saved
           for (const nr of newRules) {
             const s = nr.sel.value.trim();
-            if (!nr.rule || !s || !nr.area.value.trim()) { nr.remove(); continue; }
+            const body = dropEmpty(nr.text);
+            if (!nr.rule || !s || !body.trim()) { nr.remove(); continue; }
             const occurrence = allRules().filter((r) => r.file === nr.file && r.rule !== nr.rule && normSelector(r.selector) === normSelector(s)).length;
             const r = { file: nr.file, selector: s, occurrence };
             let rule = nr.rule;
@@ -460,7 +434,7 @@ export const styleMode = {
               key: keyOf(r),
               edit: { kind: "css", file: nr.file, selector: s, occurrence, add: true },
               from: undefined,
-              to: nr.area.value,
+              to: body,
               apply: (v) => {
                 const sheet = sheetFor(nr.file);
                 const i = [...sheet.cssRules].indexOf(rule);

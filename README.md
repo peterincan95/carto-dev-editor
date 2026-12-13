@@ -72,13 +72,21 @@ Drag the toolbar by its grip; it remembers where you put it. Drag a panel by its
 
 ### Style mode
 
-- Click any element. The popup shows its parents as a breadcrumb (click one to edit it instead), then every rule in the listed stylesheets that matches it, as editable CSS, in source order.
+- Click any element. The popup shows its parents as a breadcrumb (click one to edit it instead), then every rule in the listed stylesheets that matches it, in source order.
+- Each declaration is a row, with each part of its value in a box (`padding: 18px 20px` is two boxes). Every box can be typed in.
+  - **Numbers** have arrows: drag them to scrub the value (Shift for ×10, Alt for ×0.1), click ◂ or ▸ to step, or press the up and down arrow keys in the box. The step suits the unit (1px, 0.05rem, 100 for a font weight).
+  - **Functions** (`calc(100% - 8px)`, `translate()`, `minmax()`, gradients) have a box for each part inside, so their numbers scrub and their colours have swatches too. `var()` and `url()` stay one box.
+  - **Colours** have their swatch in the box: click it for the colour picker (the format and transparency are kept).
+  - **Keywords** (`position`, `display`, `text-align`...) have a dropdown of the property's values.
+  - **Font stacks** are one box, whose dropdown opens the font picker (below).
+  - The **+** under a rule searches every property the browser supports; picking one adds it at the element's current value. × on a row removes it.
+  - The `<>` button edits the rule as text instead, comments and all. Rows left with no value are dropped when you apply.
 - Rules that only apply in a state (`:hover`, `:focus`, `::before`...) or in a media query that isn't on right now are included and tagged.
 - **Inherited** (collapsed) lists rules on the element's parents that set inherited properties (colour, font, line height...). Open one to edit it.
-- Click a `--variable` to see where it's defined and edit its value there. Each colour has a swatch: click it to pick another (the format and transparency are kept).
-- **Fonts.** A `font-family` (or a `--*font*` variable) gets a fonts button that shows the stack. Click a font to put it first, or × to drop it. Search the fonts already in the project, system fonts and all of Google Fonts (filter by category); click one to put it first or **+** to add it as a fallback. The page previews the change at once (Google Fonts are previewed from Google).
+- Click a `--variable` under a rule to see where it's defined and edit its value there, in the same boxes.
+- **Fonts.** A `font-family` (or a `--*font*` variable) has a dropdown that opens the font picker, showing the stack. Click a font to put it first, or × to drop it. Search the fonts already in the project, system fonts and all of Google Fonts (filter by category); click one to put it first or **+** to add it as a fallback. The page previews the change at once (Google Fonts are previewed from Google).
 - **Installing a Google Font** self-hosts it: choose weights and scripts, and the editor downloads the woff2 files into `src/fonts/<family>/`, writes their `@font-face` rules into `src/fonts.css`, and adds `@import "./fonts.css";` to the first stylesheet in `css`. Once installed, the app loads nothing from Google. Installing a family again replaces its files and rules. The Google Fonts list comes from fonts.google.com (no API key) and is cached for a week in `node_modules/.cache`.
-- **+** starts a new rule with a suggested selector. It's added at the end of the stylesheet when saved.
+- **+** in the header starts a new rule with a suggested selector. It's added at the end of the stylesheet when saved.
 - Saving writes each rule's body into its stylesheet, with the rule's indent, and keeps comments.
 
 ### Symbology mode
@@ -161,7 +169,9 @@ src/track.js         records which config values the page reads (loaded before t
 src/shared/resolve.js   the symbol hierarchy resolver: apps copy this file
 src/shared/rich.js   rich copy: sanitize and render a string's HTML; apps copy this file
 src/rich-editor.js   the rich text field Copy mode uses
-src/colors.js        colour swatches for CSS text
+src/colors.js        colours for the picker: to #rrggbb and back in the original's format
+src/css-values.js    declarations in a rule body, value parts and their kinds, scrub steps, the property list
+src/declarations.js  Style mode's declaration rows and value boxes, and the property search
 src/fonts.js         the font stack picker and Google Fonts search for Style mode
 server/fonts.js      the Google Fonts list, and installing a family self-hosted
 src/shared/selector.js  selector normalisation shared by the page and the server
