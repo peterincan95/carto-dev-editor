@@ -23,12 +23,13 @@ export default defineConfig({
       css: ["src/style.css"],     // stylesheets Style mode may edit
       config: ["src/config.js"],  // modules whose values Symbology and Global settings may set
       // fonts: { dir: "src/fonts", sheet: "src/fonts.css" },   // where installed Google Fonts go (these are the defaults)
+      // claude: { model: "sonnet", effort: "low" },   // options for the AI requests (default: Claude Code's own settings)
     }),
   ],
 });
 ```
 
-That's all Copy, Style and Global settings need. Symbology needs the app to describe its layers (below). The plugin injects the editor into every page the dev server serves. The editor can only write to the files listed here, plus the fonts folder and stylesheet when you install a Google Font.
+That's all Copy, Style and Global settings need. The AI features (Ask Claude in Style mode, Proofread in Copy mode) also need Claude Code installed and signed in on the machine (see [Claude in the editor](#claude-in-the-editor)). Symbology needs the app to describe its layers (below). The plugin injects the editor into every page the dev server serves. The editor can only write to the files listed here, plus the fonts folder and stylesheet when you install a Google Font.
 
 ### What the app needs to do
 
@@ -69,6 +70,7 @@ Drag the toolbar by its grip; it remembers where you put it. Drag a panel by its
 - When the same text is in more than one string, the popup lists them all, and you choose which ones change.
 - **All copy** (in the hint bar) lists every string, searchable, including ones not on screen (errors, notices, the page title).
 - **Rich text.** A string the app shows in a `data-rich` element opens in a rich editor: bold, italic, superscript, subscript, links (Ctrl+K), bullet and numbered lists, paragraphs (Enter) and line breaks (Shift+Enter), clear formatting, and an HTML view. It's saved as a little HTML in the string (`<strong>`, `<em>`, `<a href>`, `<br>`, `<p>`, `<ul>`, `<ol>`, `<li>`, `<sup>`, `<sub>`; anything else is removed, as are unsafe links). Pasting keeps only those tags. Other strings (labels, titles, attributes) stay plain text.
+- **Proofread** (bottom left of the popup) asks Claude to proofread every string in it. Corrections to spelling, grammar and sentence structure come back as tracked changes: deleted words struck through in red, inserted words underlined in green. Click a change (or focus it and press Enter) to accept or reject it, or use **Accept all** / **Reject all**. Factual problems (a doubtful claim, an outdated name, missing context) aren't edited: they come back as notes quoting the words, saying what's wrong and suggesting a fix. **Use suggestion** adds the fix as one more change, **Dismiss** drops the note. The page shows the text as if every change not rejected were taken, and Apply keeps that, so changes left unreviewed count as accepted. Rich strings keep their markup: only the text between tags is corrected.
 
 ### Style mode
 
@@ -87,6 +89,7 @@ Drag the toolbar by its grip; it remembers where you put it. Drag a panel by its
 - **Fonts.** A `font-family` (or a `--*font*` variable) has a dropdown that opens the font picker, showing the stack. Click a font to put it first, or × to drop it. Search the fonts already in the project, system fonts and all of Google Fonts (filter by category); click one to put it first or **+** to add it as a fallback. The page previews the change at once (Google Fonts are previewed from Google).
 - **Installing a Google Font** self-hosts it: choose weights and scripts, and the editor downloads the woff2 files into `src/fonts/<family>/`, writes their `@font-face` rules into `src/fonts.css`, and adds `@import "./fonts.css";` to the first stylesheet in `css`. Once installed, the app loads nothing from Google. Installing a family again replaces its files and rules. The Google Fonts list comes from fonts.google.com (no API key) and is cached for a week in `node_modules/.cache`.
 - **+** in the header starts a new rule with a suggested selector. It's added at the end of the stylesheet when saved.
+- **Ask Claude** (the sparkle in the header) opens a box for an instruction about the element ("a soft shadow, and more room around the text"). Claude gets the element, the rules shown and the rules defining the variables they use, and may change those or add rules (for a state like `:hover`, or one only this element should have). The changes show on the page at once, as suggestions: a changed or added declaration is highlighted in green with its old value under it, a removed one stays struck through in red, and each has ✓ and ×. A suggested rule has ✓ and × for the whole rule. **Accept all** / **Reject all** settle the rest. Rejecting undoes just that change, even after other edits. Apply keeps what's shown, so suggestions left unreviewed count as accepted.
 - Saving writes each rule's body into its stylesheet, with the rule's indent, and keeps comments.
 
 ### Symbology mode
@@ -140,6 +143,20 @@ Live readouts, twice a second, from page load on (a small probe starts before th
 
 The list button in its header copies a text summary.
 
+### Claude in the editor
+
+Ask Claude and Proofread run Claude Code headless on the dev server (`claude -p`), one process per request, in the project's folder with your own sign-in and settings, so your CLAUDE.md rules apply. Claude gets no tools: it only reads what the request holds and answers as JSON, which the editor turns into suggestions; nothing is written until you Save. A request can take a while; the status line counts the seconds, and the button turns into Cancel, which stops the process.
+
+Setup, once per machine (PowerShell):
+
+```powershell
+irm https://claude.ai/install.ps1 | iex
+```
+
+Then run `claude` once in a new terminal to sign in (if PowerShell can't find it, the installer didn't add `~/.local/bin` to your PATH: run `& "$env:USERPROFILE\.local\bin\claude.exe"`). The dev server doesn't need a restart. The editor finds the native install in `~/.local/bin`; set `CARTO_DEV_EDITOR_CLAUDE` or the plugin's `claude.command` for another location. `claude: { model, effort }` picks the model and effort for these requests.
+
+What Claude is told for each request (the guidelines for these answers) is in `server/ai.js`. Its answers are checked there too: a rule it wasn't given, a body that would break out of its rule or a new rule outside the listed stylesheets is left out, and the editor says so.
+
 ### Saving safely
 
 Each staged edit remembers the value it replaced. If the file changed since the page loaded it (for example, Claude edited it), that edit is refused instead of overwriting the change. Reload and edit again. A file the editor writes doesn't reload the page. Changes from anyone else reload as usual.
@@ -147,9 +164,11 @@ Each staged edit remembers the value it replaced. If the file changed since the 
 ## Layout
 
 ```
-server/vite.js       Vite plugin: injects the editor, serves /__dev-editor/save, skips reloads for its own writes
+server/vite.js       Vite plugin: injects the editor, serves /__dev-editor/ requests, skips reloads for its own writes
 server/handlers.js   applies a batch of edits to the listed files
 server/js-source.js  finds and rewrites values in JS source by path, keeping formatting and comments
+server/ai.js         the AI requests (Ask Claude, Proofread): what Claude is told, the answer schemas, checks
+server/claude.js     runs Claude Code headless for them
 src/index.js         startEditor(), the registry, the toolbar and shortcuts
 src/session.js       staged edits, undo/redo, save
 src/ui.js            popup, highlight, toasts, icons
@@ -171,7 +190,9 @@ src/shared/rich.js   rich copy: sanitize and render a string's HTML; apps copy t
 src/rich-editor.js   the rich text field Copy mode uses
 src/colors.js        colours for the picker: to #rrggbb and back in the original's format
 src/css-values.js    declarations in a rule body, value parts and their kinds, scrub steps, the property list
-src/declarations.js  Style mode's declaration rows and value boxes, and the property search
+src/declarations.js  Style mode's declaration rows and value boxes, the property search, suggestion marks
+src/proofread.js     Proofread's tracked changes and notes
+src/diff.js          word-level differences for tracked changes
 src/fonts.js         the font stack picker and Google Fonts search for Style mode
 server/fonts.js      the Google Fonts list, and installing a family self-hosted
 src/shared/selector.js  selector normalisation shared by the page and the server
@@ -213,4 +234,4 @@ npm test
 3. ~~Symbology and tunables for WebGL maps, with a symbol hierarchy (inherit, override, derive)~~
 4. ~~ArcGIS adapter (read renderers automatically) and a map/scene settings mode (basemap, lighting)~~
 5. A Claude skill and CLAUDE.md rules for adding the editor to new projects and growing it with features
-6. Prompting Claude from the editor: proofread a block, request changes to one element
+6. ~~Prompting Claude from the editor: proofread a block, request changes to one element~~

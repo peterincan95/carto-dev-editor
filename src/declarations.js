@@ -9,12 +9,15 @@
 // - a font stack is one box, whose dropdown opens the font picker.
 // Every box can be typed in. The + button searches for a property to add.
 // Edits go into the body's text in place, so comments and layout are kept.
+// Claude's suggestions show as marks (setMarks): a changed or added row is
+// highlighted with the old value under it, a removed one stays as a struck
+// row, each with buttons to accept or reject it.
 import { h, iconButton } from "./ui.js";
 import { toHex, formatLike } from "./colors.js";
 import { fontStrip } from "./fonts.js";
 import {
   parseDeclarations, tokenize, joinTokens, tokenKind, keywordsFor, isFontStack, functionParts, NUMBER,
-  numberStep, clampNumber, formatNumber, searchProperties,
+  numberStep, clampNumber, formatNumber, searchProperties, setDeclValue, removeDecl, addDecl,
 } from "./css-values.js";
 
 const fit = (input) => { input.style.width = `${Math.max(2, input.value.length + 1)}ch`; };
@@ -245,6 +248,7 @@ export function valueBoxes({ prop, value, onChange, ui, readOnly = false }) {
  */
 export function declarationEditor({ text, onChange, ui, el: picked = null }) {
   let src = text;
+  let marks = new Map();   // property -> { kind: "changed" | "added" | "removed", from, accept(), reject() }
   const list = h("div", { class: "ed-decls" });
   const searchBox = h("div", { class: "ed-prop-search", hidden: true });
   const addBtn = iconButton("plus", "Add a property", () => (searchBox.hidden ? openSearch() : closeSearch()), { class: "ed-icon-btn ed-decl-add" });
@@ -252,68 +256,52 @@ export function declarationEditor({ text, onChange, ui, el: picked = null }) {
   const changed = () => onChange(src);
 
   function setValue(i, v) {
-    const d = parseDeclarations(src)[i];
-    if (!d) return;
-    src = src.slice(0, d.valueStart) + v + src.slice(d.valueEnd);
+    src = setDeclValue(src, i, v);
     changed();
   }
 
   function remove(i) {
-    const d = parseDeclarations(src)[i];
-    if (!d) return;
-    let a = d.start, b = d.end;
-    const ls = src.lastIndexOf("\n", a - 1) + 1;
-    const le = src.indexOf("\n", b);
-    const lineEnd = le < 0 ? src.length : le;
-    if (!src.slice(ls, a).trim() && !src.slice(b, lineEnd).trim()) {
-      a = ls;
-      b = le < 0 ? src.length : le + 1;
-      if (le < 0 && a > 0) a--;   // the last line: take the line break before it instead
-    } else {
-      while (src[b] === " ") b++;
-    }
-    src = src.slice(0, a) + src.slice(b);
+    src = removeDecl(src, i);
     changed();
     render();
   }
 
   // Add a declaration on a line of its own after the last one; returns its index
   function add(name, value) {
-    const decls = parseDeclarations(src);
-    const last = decls.at(-1);
-    if (!last) {
-      const body = src.replace(/\s+$/, "");
-      src = `${body}${body ? "\n" : ""}${name}: ${value};`;
-    } else {
-      if (!src.slice(last.valueEnd, last.end).includes(";")) {
-        src = `${src.slice(0, last.valueEnd)};${src.slice(last.valueEnd)}`;
-      }
-      const ls = src.lastIndexOf("\n", last.start - 1) + 1;
-      const indent = src.slice(ls, last.start).match(/^[ \t]*/)[0];
-      const le = src.indexOf("\n", last.valueEnd);
-      const at = le < 0 ? src.length : le;
-      src = `${src.slice(0, at)}\n${indent}${name}: ${value};${src.slice(at)}`;
-    }
+    src = addDecl(src, name, value);
     changed();
     render();
     return parseDeclarations(src).length - 1;
   }
 
+  // Accept and reject buttons for a suggested change
+  const review = (name, m) => h("span", { class: "ed-suggest-btns" },
+    iconButton("check", `Accept the change to ${name}`, () => m.accept(), { class: "ed-icon-btn ed-suggest-ok" }),
+    iconButton("x", `Reject the change to ${name}`, () => m.reject(), { class: "ed-icon-btn ed-suggest-no" }));
+
   function row(d, i) {
     const vb = valueBoxes({ prop: d.name, value: src.slice(d.valueStart, d.valueEnd), onChange: (v) => setValue(i, v), ui });
-    const line = h("div", { class: "ed-decl" },
+    const m = marks.get(d.name);
+    const line = h("div", { class: "ed-decl", "data-mark": m?.kind ?? null },
       h("span", { class: "ed-decl-name", title: d.name }, d.name),
       h("span", { class: "ed-decl-punct" }, ":"),
       vb.el,
       h("span", { class: "ed-decl-punct" }, ";"),
-      iconButton("x", `Remove ${d.name}`, () => remove(i), { class: "ed-icon-btn ed-decl-x" }));
+      m ? review(d.name, m) : iconButton("x", `Remove ${d.name}`, () => remove(i), { class: "ed-icon-btn ed-decl-x" }));
     line.focusValue = vb.focus;
-    return [line, vb.below];
+    const was = m?.kind === "changed" ? h("div", { class: "ed-decl-was" }, h("span", { class: "ed-note" }, "was"), h("s", {}, m.from)) : null;
+    return [line, was, vb.below];
   }
+
+  // A declaration the suggestion takes out: shown struck until accepted or rejected
+  const ghost = (name, m) => h("div", { class: "ed-decl", "data-mark": "removed" },
+    h("s", { class: "ed-decl-name" }, name), h("span", { class: "ed-decl-punct" }, ":"),
+    h("s", { class: "ed-decl-ghost" }, m.from), review(name, m));
 
   function render() {
     const decls = parseDeclarations(src);
-    list.replaceChildren(...(decls.length ? decls.flatMap(row) : [h("p", { class: "ed-note" }, "No properties yet.")]));
+    const removed = [...marks].filter(([, m]) => m.kind === "removed").map(([n, m]) => ghost(n, m));
+    list.replaceChildren(...(decls.length || removed.length ? [...decls.flatMap(row).filter(Boolean), ...removed] : [h("p", { class: "ed-note" }, "No properties yet.")]));
   }
 
   // ---- adding: search the browser's properties
@@ -366,6 +354,8 @@ export function declarationEditor({ text, onChange, ui, el: picked = null }) {
     el: wrap,
     get text() { return src; },
     setText(t) { src = t; render(); },
+    /** Show suggestions: Map(property -> { kind, from, accept(), reject() }) */
+    setMarks(m) { marks = m ?? new Map(); render(); },
     openSearch,
   };
 }

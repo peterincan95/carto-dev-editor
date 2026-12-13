@@ -19,10 +19,18 @@
 // Click a custom property (under a rule, the --ink it uses) to see where it's
 // defined and edit its value there.
 //
+// Ask Claude (the sparkle button): write what should change, and Claude
+// answers with edits to the rules shown (and the variables they use) or new
+// rules. They show live as suggestions: each changed, added or removed
+// declaration has accept and reject buttons, and a suggested rule can be
+// accepted or rejected whole. Apply keeps what's shown, suggestions not yet
+// reviewed included. The request runs Claude Code on the dev server
+// (server/ai.js has what Claude is told).
+//
 // Only the stylesheets in the plugin's `css` option are shown and edited.
-import { h, icon, iconButton, request } from "../ui.js";
+import { h, icon, iconButton, request, aiRequest } from "../ui.js";
 import { declarationEditor, valueBoxes } from "../declarations.js";
-import { dropEmpty } from "../css-values.js";
+import { dropEmpty, declChanges, applyDeclChanges } from "../css-values.js";
 import { normSelector } from "../shared/selector.js";
 
 const stripComments = (s) => s.replace(/\/\*[\s\S]*?\*\//g, "");
@@ -177,10 +185,11 @@ export const styleMode = {
       const touched = new Map();   // rule -> its cssText before any variable edit (to cancel)
       const varPanel = h("div", { class: "ed-var-panel" });
 
-      // An editable rule: declaration rows (or its text), and the variables it uses
-      function ruleEditor(r, source, tags = []) {
+      // An editable rule: declaration rows (or its text), and the variables it uses.
+      // role: how it relates to the element, for Claude
+      function ruleEditor(r, source, tags = [], role = "matches the element") {
         const original = r.rule.style.cssText;
-        const ed = { r, original, source, dirty: false, editable: source != null, text: source ?? original.replace(/;\s*/g, ";\n").trim() };
+        const ed = { r, original, source, role, dirty: false, editable: source != null, text: source ?? original.replace(/;\s*/g, ";\n").trim(), pending: new Map() };
         const area = h("textarea", { class: "ed-code", spellcheck: false, readOnly: !ed.editable, hidden: ed.editable });
         area.value = ed.text;
         const fitArea = () => { area.rows = Math.min(14, area.value.split("\n").length + 1); };
@@ -217,6 +226,36 @@ export const styleMode = {
           ed.decls?.el, area, ed.vars,
           ed.editable ? null : h("p", { class: "ed-note" }, "Couldn't find this rule in the file, so it can't be saved."));
         refreshVars(ed);
+        // Claude's new body for this rule: made live, each change marked to accept or reject
+        ed.suggest = (body) => {
+          const changes = declChanges(ed.text, body);
+          if (!changes.length) return 0;
+          ed.text = applyDeclChanges(ed.text, changes);
+          for (const c of changes) ed.pending.set(c.name, c);
+          ed.update();
+          ed.render();
+          ed.showMarks();
+          return changes.length;
+        };
+        ed.resolve = (name, keep) => {
+          const c = ed.pending.get(name);
+          if (!c) return;
+          ed.pending.delete(name);
+          if (!keep) {
+            // Undo just this change, whatever else was edited since
+            ed.text = applyDeclChanges(ed.text, [{ name, to: c.from }]);
+            ed.update();
+            ed.render();
+          }
+          ed.showMarks();
+          reviewChanged();
+        };
+        ed.showMarks = () => ed.decls?.setMarks(new Map([...ed.pending].map(([name, c]) => [name, {
+          kind: c.from == null ? "added" : c.to == null ? "removed" : "changed",
+          from: c.from,
+          accept: () => ed.resolve(name, true),
+          reject: () => ed.resolve(name, false),
+        }])));
         editors.push(ed);
         return ed;
       }
@@ -320,22 +359,22 @@ export const styleMode = {
                   if (existing) return existing.section.scrollIntoView({ block: "nearest" });
                   let body;
                   try { [body] = await sources([r]); } catch (err) { return ui.toast(err.message, "error"); }
-                  row.replaceWith(ruleEditor(r, body).section);
+                  row.replaceWith(ruleEditor(r, body, [], `on a parent (${describe(g.el)}); the element inherits its ${props.join(", ")}`).section);
                 });
                 return row;
               }))))
         : null;
 
-      // ---- new rule
+      // ---- new rule (preset: one Claude suggests, { selector, file, body })
       const newRules = [];
-      function addNewRule() {
-        const file = matched[0]?.file ?? files[0];
-        const sel = h("input", { type: "text", class: "ed-input", value: suggestSelector(el), spellcheck: false, "aria-label": "Selector" });
+      function addNewRule(preset = null) {
+        const file = preset?.file ?? matched[0]?.file ?? files[0];
+        const sel = h("input", { type: "text", class: "ed-input", value: preset?.selector ?? suggestSelector(el), spellcheck: false, "aria-label": "Selector" });
         const fileSel = files.length > 1
           ? h("select", { class: "ed-input", "aria-label": "Stylesheet" }, files.map((f) => h("option", { value: f, selected: f === file || null }, f)))
           : null;
         const status = h("p", { class: "ed-note" });
-        const nr = { sel, fileSel, rule: null, sheet: null, file, text: "" };
+        const nr = { sel, fileSel, rule: null, sheet: null, file, text: preset?.body ?? "", pending: !!preset };
         const place = () => {
           nr.remove();
           nr.file = fileSel?.value ?? file;
@@ -347,7 +386,7 @@ export const styleMode = {
             nr.sheet.insertRule(`${s} {}`, nr.sheet.cssRules.length);
             nr.rule = nr.sheet.cssRules[nr.sheet.cssRules.length - 1];
             nr.rule.style.cssText = stripComments(nr.text);
-            try { status.textContent = el.matches(s) ? "" : "This selector doesn't match the picked element."; } catch { /* ok */ }
+            status.textContent = matchInfo(el, s) ? "" : "This selector doesn't match the picked element.";
           } catch {
             status.textContent = "Not a valid selector.";
           }
@@ -362,22 +401,169 @@ export const styleMode = {
         sel.addEventListener("input", place);
         fileSel?.addEventListener("change", place);
         const decls = declarationEditor({
-          text: "", ui, el,
+          text: nr.text, ui, el,
           onChange: (t) => { nr.text = t; if (nr.rule) nr.rule.style.cssText = stripComments(t); },
         });
         place();
         newRules.push(nr);
-        const section = h("section", { class: "ed-rule ed-rule-new" },
-          h("div", { class: "ed-rule-head" }, h("span", { class: "ed-tag" }, "new rule")),
+        const tag = h("span", { class: "ed-tag" }, preset ? "suggested rule" : "new rule");
+        const review = preset ? h("span", { class: "ed-suggest-btns" },
+          iconButton("check", "Accept this rule", () => nr.resolve(true), { class: "ed-icon-btn ed-suggest-ok" }),
+          iconButton("x", "Reject this rule", () => nr.resolve(false), { class: "ed-icon-btn ed-suggest-no" })) : null;
+        const section = h("section", { class: "ed-rule ed-rule-new", "data-mark": preset ? "added" : null },
+          h("div", { class: "ed-rule-head" }, tag, review),
           sel, fileSel, decls.el, status);
-        popup.el.querySelector(".ed-popup-body").prepend(section);
-        decls.openSearch();
+        nr.resolve = (keep) => {
+          if (!nr.pending) return;
+          nr.pending = false;
+          review.remove();
+          section.removeAttribute("data-mark");
+          tag.textContent = "new rule";
+          if (!keep) {
+            nr.remove();
+            section.remove();
+            newRules.splice(newRules.indexOf(nr), 1);
+          }
+          reviewChanged();
+        };
+        const bodyEl = popup.el.querySelector(".ed-popup-body");
+        if (preset) (askPanel ?? crumbs).after(section);
+        else bodyEl.prepend(section);
+        if (!preset) decls.openSearch();
+      }
+
+      // ---- Ask Claude
+      let askPanel = null, askInput = null, aiReq = null, varAnchor = null;
+      const reviewBar = h("div", { class: "ed-ai-review", hidden: true });
+      const result = h("div", { class: "ed-ai-result", hidden: true });
+
+      // Suggestions not yet accepted or rejected: [{ resolve(keep) }]
+      const pendingSuggestions = () => [
+        ...editors.flatMap((e) => [...e.pending.keys()].map((name) => ({ resolve: (keep) => e.resolve(name, keep) }))),
+        ...newRules.filter((nr) => nr.pending).map((nr) => ({ resolve: (keep) => nr.resolve(keep) })),
+      ];
+      function reviewChanged() {
+        const n = pendingSuggestions().length;
+        reviewBar.hidden = !n;
+        if (!n) return;
+        reviewBar.replaceChildren(
+          h("span", { class: "ed-note" }, `${n} suggestion${n === 1 ? "" : "s"} to review`),
+          h("button", { type: "button", class: "ed-btn", onclick: () => pendingSuggestions().forEach((p) => p.resolve(true)) }, "Accept all"),
+          h("button", { type: "button", class: "ed-btn", onclick: () => pendingSuggestions().forEach((p) => p.resolve(false)) }, "Reject all"));
+      }
+
+      // A short copy of the element's HTML, for Claude
+      function snippet(node) {
+        const html = node.outerHTML.replace(/\s+/g, " ");
+        return html.length > 1200 ? `${html.slice(0, 1200)}…` : html;
+      }
+
+      function toggleAsk() {
+        if (askPanel) {
+          askPanel.hidden = !askPanel.hidden;
+          if (!askPanel.hidden) askInput.focus();
+          return;
+        }
+        askInput = h("textarea", {
+          class: "ed-textarea ed-ai-input", rows: 3, spellcheck: true,
+          placeholder: "What should change? e.g. a soft shadow, and more room around the text", "aria-label": "Instruction for Claude",
+        });
+        const send = h("button", { type: "button", class: "ed-btn ed-btn-primary" }, "Ask Claude");
+        const row = h("div", { class: "ed-ai-row" }, send, h("span", { class: "ed-note" }, "Ctrl+Enter sends. Claude may change these rules, the variables they use, or add rules."));
+        askPanel = h("section", { class: "ed-ai" }, h("div", { class: "ed-ai-head" }, icon("sparkle", 14), "Ask Claude"), askInput, row, result, reviewBar);
+        crumbs.before(askPanel);
+        askInput.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); e.stopPropagation(); send.click(); }
+        });
+        send.addEventListener("click", async () => {
+          if (aiReq) return aiReq.cancel();
+          const instruction = askInput.value.trim();
+          if (!instruction) return askInput.focus();
+          let req;
+          try {
+            req = await askClaude(instruction, row, send);
+          } finally {
+            send.textContent = "Ask Claude";
+            aiReq = null;
+          }
+          if (req) showResult(req);
+        });
+        askInput.focus();
+      }
+
+      // Send the instruction with the rules shown and the ones defining their variables
+      async function askClaude(instruction, row, send) {
+        result.hidden = true;
+        const sent = editors.filter((e) => e.editable).map((e, i) => ({ id: `r${i + 1}`, ed: e, r: e.r, body: e.text, role: e.role }));
+        const inPopup = new Set(editors.map((e) => e.r.rule));
+        const names = new Set(sent.flatMap((s) => varsUsed(s.body)));
+        // Rules defining the variables used, and the project's global ones (:root, html), so Claude can use its palette
+        const global = (r) => /^\s*(:root|html)\s*$/i.test(r.selector) && [...r.rule.style].some((p) => p.startsWith("--"));
+        const defs = allRules().filter((r) => !inPopup.has(r.rule) && (global(r) || [...names].some((n) => r.rule.style.getPropertyValue(n) !== "")));
+        let defBodies;
+        try {
+          defBodies = await sources(defs);
+        } catch (err) {
+          ui.toast(err.message, "error");
+          return null;
+        }
+        defs.forEach((def, i) => {
+          if (defBodies[i] == null) return;
+          // Variable edits made in this popup and not applied yet are part of it
+          let body = defBodies[i];
+          for (const v of varEdits.values()) if (v.def.rule === def.rule) body = setDeclaration(body, v.name, v.value);
+          sent.push({ id: `v${i + 1}`, def, r: def, source: defBodies[i], body, role: global(def) ? "the project's global custom properties (its palette and tokens): use them where they fit" : "defines custom properties the rules above use" });
+        });
+        aiReq = aiRequest("ai-style", {
+          instruction,
+          element: { label: describe(el), html: snippet(el), text: el.textContent.replace(/\s+/g, " ").trim().slice(0, 200) },
+          rules: sent.map((s) => ({ id: s.id, selector: s.r.selector, file: s.r.file, context: s.r.context || "", role: s.role, body: s.body })),
+        });
+        send.textContent = "Cancel";
+        row.append(aiReq.el);
+        try {
+          return { res: await aiReq.promise, sent };
+        } catch (err) {
+          if (!aiReq?.signal.aborted) ui.toast(err.message, "error");
+          return null;
+        }
+      }
+
+      function showResult({ res, sent }) {
+        let count = 0;
+        for (const s of res.rules) {
+          const item = sent.find((x) => x.id === s.id);
+          if (!item) continue;
+          let ed = item.ed ?? editors.find((e) => e.r.rule === item.r.rule);
+          if (!ed) {
+            // A variable's rule: shown in the popup now, with the unapplied variable edits in it
+            ed = ruleEditor(item.def, item.source, [["variables", "muted"]], item.role);
+            if (item.body !== item.source) {
+              ed.text = item.body;
+              ed.update();
+              ed.render();
+              for (const [k, v] of varEdits) if (v.def.rule === item.def.rule) varEdits.delete(k);
+            }
+            (varAnchor ?? matchedSections.at(-1) ?? crumbs).after(ed.section);
+            varAnchor = ed.section;
+          }
+          count += ed.suggest(s.body);
+        }
+        for (const nr of res.newRules) { addNewRule(nr); count++; }
+        result.replaceChildren(...[
+          h("p", { class: "ed-ai-summary" }, res.summary || "Claude didn't say what it changed."),
+          count ? null : h("p", { class: "ed-note" }, "No changes suggested."),
+          ...(res.skipped ?? []).map((t) => h("p", { class: "ed-note" }, `Left out: ${t}.`)),
+          res.ms ? h("p", { class: "ed-note" }, `${Math.round(res.ms / 1000)} s`) : null,
+        ].filter(Boolean));
+        result.hidden = false;
+        reviewChanged();
       }
 
       const popup = ui.popup.open({
         title: describe(el),
         subtitle: `${matched.length} rule${matched.length === 1 ? "" : "s"}`,
-        actions: [iconButton("plus", "New rule", addNewRule)],
+        actions: [iconButton("sparkle", "Ask Claude", toggleAsk), iconButton("plus", "New rule", () => addNewRule())],
         wide: true,
         sizeKey: "style",
         at,
@@ -389,11 +575,13 @@ export const styleMode = {
           inheritedEl,
         ],
         onCancel: () => {
+          aiReq?.cancel();
           for (const e of editors) if (e.dirty) e.r.rule.style.cssText = e.original;
           for (const [rule, cssText] of touched) rule.style.cssText = cssText;
           for (const nr of newRules) nr.remove();
         },
         onApply: async () => {
+          aiReq?.cancel();
           const changes = [];
           const ruleChange = (r, from, to) => ({
             key: keyOf(r),

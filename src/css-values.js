@@ -95,6 +95,88 @@ export function dropEmpty(text) {
   return text.replace(/\s+$/, "");
 }
 
+/** The body with declaration i's value set */
+export function setDeclValue(text, i, value) {
+  const d = parseDeclarations(text)[i];
+  return d ? text.slice(0, d.valueStart) + value + text.slice(d.valueEnd) : text;
+}
+
+/** The body without declaration i (and its line, when it has one to itself) */
+export function removeDecl(text, i) {
+  const d = parseDeclarations(text)[i];
+  if (!d) return text;
+  let a = d.start, b = d.end;
+  const ls = text.lastIndexOf("\n", a - 1) + 1;
+  const le = text.indexOf("\n", b);
+  const lineEnd = le < 0 ? text.length : le;
+  if (!text.slice(ls, a).trim() && !text.slice(b, lineEnd).trim()) {
+    a = ls;
+    b = le < 0 ? text.length : le + 1;
+    if (le < 0 && a > 0) a--;   // the last line: take the line break before it instead
+  } else {
+    while (text[b] === " ") b++;
+    if (!text.slice(b).trim()) while (a > 0 && text[a - 1] === " ") a--;   // the last on its line: no space left behind
+  }
+  return text.slice(0, a) + text.slice(b);
+}
+
+/** The body with a declaration added on a line of its own after the last one */
+export function addDecl(text, name, value) {
+  const last = parseDeclarations(text).at(-1);
+  if (!last) {
+    const body = text.replace(/\s+$/, "");
+    return `${body}${body ? "\n" : ""}${name}: ${value};`;
+  }
+  if (!text.slice(last.valueEnd, last.end).includes(";")) text = `${text.slice(0, last.valueEnd)};${text.slice(last.valueEnd)}`;
+  const ls = text.lastIndexOf("\n", last.start - 1) + 1;
+  const indent = text.slice(ls, last.start).match(/^[ \t]*/)[0];
+  const le = text.indexOf("\n", last.valueEnd);
+  const at = le < 0 ? text.length : le;
+  return `${text.slice(0, at)}\n${indent}${name}: ${value};${text.slice(at)}`;
+}
+
+// ---- suggestions (Claude's edits to a rule, reviewed one declaration at a time)
+
+const squashWs = (v) => v.replace(/\s+/g, " ").trim();
+// name -> value, the last declaration of a name winning (as in the cascade)
+function declMap(text) {
+  const m = new Map();
+  for (const d of parseDeclarations(text)) m.set(d.name, squashWs(text.slice(d.valueStart, d.valueEnd)));
+  return m;
+}
+
+/**
+ * What changed between two bodies, by property: [{ name, from, to }], from
+ * null for an added declaration, to null for a removed one. Order: the
+ * changed and removed in the first body's order, then the added.
+ */
+export function declChanges(before, after) {
+  const a = declMap(before), b = declMap(after);
+  const out = [];
+  for (const [name, from] of a) {
+    if (!b.has(name)) out.push({ name, from, to: null });
+    else if (b.get(name) !== from) out.push({ name, from, to: b.get(name) });
+  }
+  for (const [name, to] of b) if (!a.has(name)) out.push({ name, from: null, to });
+  return out;
+}
+
+/** The body with some of those changes made, everything else (comments, order) kept */
+export function applyDeclChanges(text, changes) {
+  for (const c of changes) {
+    const decls = parseDeclarations(text);
+    const idx = decls.map((d, i) => (d.name === c.name ? i : -1)).filter((i) => i >= 0);
+    if (c.to == null) {
+      for (const i of idx.reverse()) text = removeDecl(text, i);
+    } else if (idx.length) {
+      text = setDeclValue(text, idx.at(-1), c.to);
+    } else {
+      text = addDecl(text, c.name, c.to);
+    }
+  }
+  return text;
+}
+
 // ---- values
 
 /** A value's parts, split at spaces and commas outside brackets: [{ text, sep }] */

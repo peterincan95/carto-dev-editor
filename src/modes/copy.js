@@ -15,7 +15,13 @@
 // Edits change the string in the module's own object, so text the app builds
 // later uses the new value, and every place on the page showing the old text.
 // Saving writes the string literal in the file by its path (STRINGS.legend.title).
-import { h, icon } from "../ui.js";
+//
+// Proofread (bottom left of the popup) asks Claude to proofread the strings
+// in the popup: spelling, grammar and sentence structure come back as tracked
+// changes to accept or reject (src/proofread.js), and factual problems as
+// notes, which change nothing unless you use their suggestion.
+import { h, icon, aiRequest } from "../ui.js";
+import { trackedReview } from "../proofread.js";
 import { sanitize, plainText, isRich } from "../shared/rich.js";
 import { richEditor } from "../rich-editor.js";
 
@@ -213,6 +219,8 @@ export const copyMode = {
                 h("span", { class: "ed-note" }, "The same text is in more than one string. Change:"),
                 where.map(({ entry, check }) => h("label", { class: "ed-check" }, check, pathText(entry.path))))
             : null),
+        get: () => box.value,
+        set(v) { box.value = v; box.dispatchEvent(new Event("input")); },
         // The changes this field would commit
         changes() {
           const to = box.value.replace(/\s+$/, "");
@@ -240,6 +248,8 @@ export const copyMode = {
                 h("span", { class: "ed-note" }, "The same text is in more than one string. Change:"),
                 where.map(({ entry, check }) => h("label", { class: "ed-check" }, check, pathText(entry.path))))
             : null),
+        get: () => editor.value(),
+        set: (v) => editor.setValue(v),
         changes() {
           const to = editor.value();
           if (to === source.trim()) return [];
@@ -274,7 +284,66 @@ export const copyMode = {
       }
       const target = found[0].kind === "text" ? found[0].node.parentElement : found[0].el;
       setTimeout(() => fields[0]?.editor?.focus());
-      ui.popup.open({
+
+      // ---- Proofread: every field, reviewed as tracked changes
+      let req = null;
+      const reviews = new Map();   // field -> its review, while open
+      const proofBtn = h("button", { type: "button", class: "ed-btn ed-btn-ai", title: "Ask Claude to proofread this text" }, icon("sparkle", 14), "Proofread");
+      const proofText = proofBtn.lastChild;
+      function review(f, original, corrected, notes) {
+        const hide = f.editor ? f.editor.el : f.box;
+        let r = null, done = false;
+        r = trackedReview({
+          original, corrected, notes, rich: f.item.kind === "rich",
+          onChange: (v) => { f.set(v); if (r) popup.setStatus(""); },
+          onDone: (v) => {
+            done = true;
+            f.set(v);
+            reviews.delete(f);
+            r?.el.remove();
+            hide.hidden = false;
+          },
+        });
+        if (done) return;
+        hide.hidden = true;
+        hide.after(r.el);
+        reviews.set(f, r);
+      }
+      proofBtn.addEventListener("click", async () => {
+        if (req) return req.cancel();
+        for (const r of [...reviews.values()]) r.finish();
+        const items = fields.map((f, i) => ({ id: `s${i}`, text: f.get(), rich: f.item.kind === "rich", path: pathText(f.item.entries[0].path) }));
+        req = aiRequest("ai-proofread", { items }, "Proofreading");
+        proofText.textContent = "Cancel";
+        popup.setStatus("");
+        proofBtn.after(req.el);
+        let res;
+        try {
+          res = await req.promise;
+        } catch (err) {
+          if (!req.signal.aborted) popup.setStatus(err.message, "error");
+          return;
+        } finally {
+          req = null;
+          proofText.textContent = "Proofread";
+        }
+        let found = 0, notes = 0, moved = 0;
+        res.items.forEach((it, i) => {
+          const f = fields[i];
+          if (!f || it.id !== items[i].id) return;
+          if (f.get() !== items[i].text) { moved++; return; }   // typed in while Claude was reading
+          if (it.text === items[i].text && !it.notes.length) return;
+          found += it.text !== items[i].text ? 1 : 0;
+          notes += it.notes.length;
+          review(f, items[i].text, it.text, it.notes);
+        });
+        popup.setStatus(
+          moved ? "Some text changed while Claude was reading it, so it wasn't reviewed." :
+          !found && !notes ? "No corrections." :
+          notes ? `${notes} note${notes === 1 ? "" : "s"} on facts to check.` : "");
+      });
+
+      const popup = ui.popup.open({
         title: "Edit copy",
         subtitle: `<${target.tagName.toLowerCase()}>`,
         body: [...fields.map((f) => f.el), h("p", { class: "ed-note" }, fields.some((f) => f.editor)
@@ -283,8 +352,10 @@ export const copyMode = {
         at,
         wide: fields.some((f) => f.editor),
         sizeKey: fields.some((f) => f.editor) ? "copy-rich" : "copy",
-        onCancel: () => fields.forEach((f) => f.revert()),
+        footer: [proofBtn],
+        onCancel: () => { req?.cancel(); fields.forEach((f) => f.revert()); },
         onApply: async () => {
+          req?.cancel();
           fields.forEach((f) => f.revert());
           commit(fields.flatMap((f) => f.changes()));
         },

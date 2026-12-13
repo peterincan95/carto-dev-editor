@@ -40,6 +40,8 @@ const ICONS = {
   camera: "M4 8h3l2-3h6l2 3h3v11H4zM12 10a3 3 0 1 0 0 6a3 3 0 1 0 0-6",
   swap: "M4 8h15l-4-4M20 16H5l4 4",
   code: "M8 7l-5 5 5 5M16 7l5 5-5 5",
+  sparkle: "M11 3l1.9 5.1L18 10l-5.1 1.9L11 17l-1.9-5.1L4 10l5.1-1.9zM18.5 14.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z",
+  check: "M5 12.5l4.5 4.5L19 7.5",
   gauge: "M3.5 17a8.5 8.5 0 1 1 17 0M12 17l4.5-5.5M6.2 11.2l1.4 1M12 8.5v1.6M17.8 11.2l-1.4 1",
 };
 
@@ -48,14 +50,15 @@ export function icon(name, size = 20) {
     h("path", { d: ICONS[name] }));
 }
 
-/** POST to the dev server; resolves with its JSON or throws its error message. */
-export async function request(name, body) {
+/** POST to the dev server; resolves with its JSON or throws its error message. signal: to cancel it. */
+export async function request(name, body, { signal } = {}) {
   let res;
   try {
     res = await fetch(`/__dev-editor/${name}`, {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal,
     });
   } catch {
+    if (signal?.aborted) throw new Error("Cancelled.");
     throw new Error("The dev server didn't answer. Is it still running?");
   }
   const data = await res.json().catch(() => ({ error: "The dev server didn't answer." }));
@@ -85,7 +88,8 @@ export function createPopup(root) {
     current = null;
   }
 
-  function open({ title, subtitle, actions = [], body, at, onApply, onCancel, applyLabel = "Apply", wide = false, sizeKey = wide ? "wide" : "narrow" }) {
+  // footer: buttons on the left of the footer (Copy mode's Proofread)
+  function open({ title, subtitle, actions = [], footer = [], body, at, onApply, onCancel, applyLabel = "Apply", wide = false, sizeKey = wide ? "wide" : "narrow" }) {
     cancel();
     const status = h("div", { class: "ed-status", role: "status" });
     const apply = h("button", { type: "button", class: "ed-btn ed-btn-primary" }, applyLabel);
@@ -99,7 +103,7 @@ export function createPopup(root) {
     const bodyEl = h("div", { class: "ed-popup-body" }, body);
     const el = h("div", { class: `ed-popup${wide ? " ed-popup-wide" : ""}`, role: "dialog", "aria-label": title },
       header, bodyEl,
-      h("footer", { class: "ed-popup-footer" }, status, cancelBtn, onApply ? apply : null));
+      h("footer", { class: "ed-popup-footer" }, footer, status, cancelBtn, onApply ? apply : null));
     root.append(el);
     let onBack = null;
 
@@ -212,6 +216,20 @@ export function createPopup(root) {
   }
 
   return { open, cancel, close, isOpen: () => current != null, current: () => current };
+}
+
+/**
+ * An AI request to the dev server, cancellable, with a status line that
+ * counts the seconds: { promise, cancel, el }. Claude takes a while.
+ */
+export function aiRequest(name, body, label = "Asking Claude") {
+  const aborter = new AbortController();
+  const started = Date.now();
+  const text = h("span", {}, `${label}…`);
+  const el = h("span", { class: "ed-ai-busy", role: "status" }, h("span", { class: "ed-spinner", "aria-hidden": "true" }), text);
+  const tick = setInterval(() => { text.textContent = `${label}… ${Math.round((Date.now() - started) / 1000)} s`; }, 1000);
+  const promise = request(name, body, { signal: aborter.signal }).finally(() => { clearInterval(tick); el.remove(); });
+  return { promise, el, cancel: () => aborter.abort(), signal: aborter.signal };
 }
 
 // Outline over whatever would be picked, with an optional label

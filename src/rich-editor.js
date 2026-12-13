@@ -34,7 +34,7 @@ const TOOLS = [
   { cmd: "source", label: "HTML", title: "Edit the HTML" },
 ];
 
-/** A rich text field: { el, value(), focus() }. onInput(value) fires as it changes. */
+/** A rich text field: { el, value(), setValue(html), focus() }. onInput(value) fires as it changes. */
 export function richEditor(html, { onInput = () => {} } = {}) {
   const area = h("div", { class: "ed-rich", contenteditable: "true", spellcheck: "true", role: "textbox", "aria-multiline": "true", "aria-label": "Text" });
   area.innerHTML = sanitize(html);
@@ -164,6 +164,11 @@ export function richEditor(html, { onInput = () => {} } = {}) {
   return {
     el: h("div", { class: "ed-rich-wrap" }, bar, linkRow, area, source),
     value,
+    setValue(html) {
+      area.innerHTML = sanitize(html);
+      if (showingSource) source.value = tidy(area.innerHTML);
+      fire();
+    },
     focus: () => area.focus(),
   };
 }

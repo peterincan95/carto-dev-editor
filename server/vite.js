@@ -7,6 +7,7 @@
 //     css:    ["src/style.css"],    // stylesheets Style mode may edit
 //     config: ["src/config.js"],    // modules whose values Symbology and Global settings may set
 //     fonts:  { dir: "src/fonts", sheet: "src/fonts.css" },   // optional: where installed Google Fonts go (these are the defaults)
+//     claude: { model: "sonnet" },  // optional: options for the AI requests (command, model, effort)
 //   })]
 //
 // It does four things:
@@ -17,6 +18,9 @@
 //   show in the app's own objects too);
 // - answers POST /__dev-editor/save, which writes the session's edits into the
 //   files above and no others (handlers.js);
+// - answers the AI requests (Style mode's prompt, Copy mode's Proofread) by
+//   running Claude Code headless (ai.js, claude.js); they only return
+//   suggestions, which the editor stages like any other edit;
 // - keeps a file it just wrote from reloading the page: the editor has already
 //   applied the change live, and a reload would lose the map view. A change
 //   made by anyone else (an editor, Claude) still reloads as usual.
@@ -24,6 +28,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHandlers } from "./handlers.js";
 import { createFonts } from "./fonts.js";
+import { createClaude } from "./claude.js";
+import { createAi } from "./ai.js";
 
 const PKG = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const VIRTUAL = "virtual:carto-dev-editor";
@@ -109,6 +115,7 @@ export default function devEditor(options = {}) {
       handlers["fonts-list"] = () => fonts.list();
       handlers["fonts-installed"] = () => fonts.installed();
       handlers["fonts-install"] = (body) => fonts.install(body);
+      Object.assign(handlers, createAi({ claude: createClaude({ root, ...(opts.claude ?? {}) }), css: opts.css, root }));
       server.middlewares.use(ROUTE, (req, res) => {
         const name = req.url.replace(/^\//, "").split("?")[0];
         const send = (status, data) => {
@@ -118,10 +125,13 @@ export default function devEditor(options = {}) {
         };
         if (req.method !== "POST" || !handlers[name]) return send(404, { error: "Unknown editor request." });
         let raw = "";
+        // The page gave up on the request (Cancel, closed): stop its work (an AI request's process)
+        const aborter = new AbortController();
+        res.on("close", () => { if (!res.writableEnded) aborter.abort(); });
         req.on("data", (c) => { raw += c; });
         req.on("end", async () => {
           try {
-            send(200, await handlers[name](JSON.parse(raw || "{}")));
+            send(200, await handlers[name](JSON.parse(raw || "{}"), { signal: aborter.signal }));
           } catch (err) {
             send(400, { error: err.message });
           }

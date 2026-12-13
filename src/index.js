@@ -311,7 +311,7 @@ export function startEditor(options = {}) {
     if (e.key !== "Escape" || !active) return;
     if (inEditor(e) && e.composedPath()[0]?.matches?.("input[type=color]")) return;
     // Inside a list or picker: Escape closes just that (it handles the key itself)
-    if (inEditor(e) && e.composedPath()[0]?.closest?.(".ed-rich-link, .ed-val-menu, .ed-prop-search, .ed-font-panel, .ed-ramp-panel")) return;
+    if (inEditor(e) && e.composedPath()[0]?.closest?.(".ed-rich-link, .ed-val-menu, .ed-prop-search, .ed-font-panel, .ed-ramp-panel, .ed-change-menu")) return;
     if (ui.popup.isOpen()) ui.popup.cancel();
     else setMode(null);
   }, true);
