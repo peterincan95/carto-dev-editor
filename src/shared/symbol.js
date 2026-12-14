@@ -24,6 +24,11 @@
 //   symbol: toCIM(cfg.symbol, { color: "#c43c52", size: 12, opacity: 0.9, icons: ICONS })
 //
 // size scales the whole symbol so its largest marker is that size.
+//
+// WebGL and other canvas drawing: drawMarkers() paints a point symbol into a
+// 2D canvas (e.g. a sprite for gl.POINTS), fillPolygon() paints a polygon
+// symbol's fills and hatches, and strokeLayers() lists the strokes to draw as
+// lines, bottom first.
 
 /** Built-in shapes, in a 16 x 16 box */
 export const SHAPES = {
@@ -325,4 +330,89 @@ export function toSVG(symbol, opts = {}) {
     if (defs) parts.unshift(`<defs>${defs}</defs>`);
   }
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${box} ${box}" width="${box}" height="${box}">${parts.join("")}</svg>`;
+}
+
+// ---------------------------------------------------------------- canvas (WebGL apps)
+
+/** Half the width a point symbol covers at a size, in px (offsets, rotation and strokes included) */
+export function markerExtent(symbol, size) {
+  const sc = symbolScale(symbol, size);
+  return Math.max(0.5, ...markers(symbol).filter(on).map((l) => ((l.size ?? 12) * sc / 2) * (l.rotation % 90 ? Math.SQRT2 : 1)
+    + Math.max(Math.abs(l.offsetX ?? 0), Math.abs(l.offsetY ?? 0)) * sc + (l.strokeWidth ?? 0) / 2));
+}
+
+/**
+ * Paint a point symbol into a 2D canvas context, centred on its origin, in
+ * px (y down). opts: { color, size, opacity, icons }. Needs Path2D (browsers).
+ */
+export function drawMarkers(ctx, symbol, opts = {}) {
+  const sc = symbolScale(symbol, opts.size);
+  for (const l of markers(symbol).filter(on).reverse()) {
+    const ic = iconOf(l.icon, opts.icons ?? {}) ?? iconOf("shape/circle");
+    const p = paint(l, opts);
+    const [x0, y0, x1, y1] = ic.box;
+    const s = ((l.size ?? 12) * sc) / (y1 - y0);
+    const path = new Path2D(ic.d);
+    ctx.save();
+    ctx.translate((l.offsetX ?? 0) * sc, -(l.offsetY ?? 0) * sc);
+    ctx.rotate((-(l.rotation ?? 0) * Math.PI) / 180);
+    ctx.scale(s, s);
+    ctx.translate(-(x0 + x1) / 2, -(y0 + y1) / 2);
+    if (p.fill) {
+      ctx.globalAlpha = p.fillOpacity;
+      ctx.fillStyle = p.fill;
+      ctx.fill(path, ic.rule ?? "nonzero");
+    }
+    if (p.stroke && (l.strokeWidth ?? 0) > 0) {
+      ctx.globalAlpha = p.strokeOpacity;
+      ctx.strokeStyle = p.stroke;
+      ctx.lineWidth = l.strokeWidth / s;
+      ctx.lineJoin = "round";
+      ctx.stroke(path);
+    }
+    ctx.restore();
+  }
+  ctx.globalAlpha = 1;
+}
+
+/**
+ * Paint a polygon symbol's fills and hatches into a 2D canvas context, inside
+ * path (a Path2D). opts: { color, opacity, scale } (scale: canvas px per
+ * symbol px, for hatch spacing and line widths). Strokes are left out: draw
+ * them as lines (strokeLayers).
+ */
+export function fillPolygon(ctx, path, symbol, opts = {}) {
+  const k = opts.scale ?? 1;
+  for (const l of (symbol?.layers ?? []).filter((x) => on(x) && x.type === "fill").reverse()) {
+    const p = paint(l, opts);
+    ctx.save();
+    ctx.globalAlpha = p.opacity;
+    if (!l.hatch) {
+      ctx.fillStyle = p.color;
+      ctx.fill(path);
+    } else {
+      // Parallel lines across the canvas, clipped to the polygon
+      ctx.clip(path);
+      const { width: w, height: h } = ctx.canvas;
+      const r = Math.hypot(w, h);
+      const gap = Math.max(1, (l.hatch.spacing ?? 6) * k);
+      ctx.translate(w / 2, h / 2);
+      ctx.rotate((-(l.hatch.angle ?? 45) * Math.PI) / 180);
+      ctx.strokeStyle = p.color;
+      ctx.lineWidth = (l.hatch.width ?? 1) * k;
+      ctx.beginPath();
+      for (let y = -r; y <= r; y += gap) { ctx.moveTo(-r, y); ctx.lineTo(r, y); }
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+  ctx.globalAlpha = 1;
+}
+
+/** A line or polygon symbol's strokes, bottom first, with the class colour applied: [{ color, opacity, width, dash, cap }] */
+export function strokeLayers(symbol, opts = {}) {
+  return (symbol?.layers ?? []).filter((l) => on(l) && l.type === "stroke").reverse().map((l) => {
+    const p = paint(l, opts);
+    return { color: p.color, opacity: p.opacity, width: l.width ?? 1, dash: l.dash ?? null, cap: l.cap ?? "round" };
+  });
 }

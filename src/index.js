@@ -20,6 +20,8 @@
 // Modes that need a registration (map symbology, scene settings) appear on
 // the toolbar once it's there.
 import css from "./styles.css?inline";
+import monoLatin from "./fonts/roboto-mono-latin.woff2?url";
+import monoLatinExt from "./fonts/roboto-mono-latin-ext.woff2?url";
 import { h, icon, createPopup, createHighlight, toast } from "./ui.js";
 import { createSession } from "./session.js";
 import { copyMode } from "./modes/copy.js";
@@ -69,9 +71,15 @@ export function startEditor(options = {}) {
   sheet.replaceSync(css);
   root.adoptedStyleSheets = [sheet];
   document.body.append(host);
-  // Styles that must live in the page: Copy mode's marking of text that isn't copy (::highlight)
+  // Styles that must live in the page: the editor's typeface (fonts can't be
+  // declared inside a shadow root; a name of its own keeps it apart from the
+  // app's fonts) and Copy mode's marking of text that isn't copy (::highlight)
   document.head.append(h("style", { "data-dev-editor": "" },
-    "::highlight(dev-editor-data) { background-color: rgb(120 120 120 / 0.45); color: #b5b5b5; }"));
+    `@font-face { font-family: "Dev Editor Mono"; font-style: normal; font-weight: 100 700; font-display: swap; src: url("${monoLatinExt}") format("woff2");`
+      + " unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF; }\n"
+      + `@font-face { font-family: "Dev Editor Mono"; font-style: normal; font-weight: 100 700; font-display: swap; src: url("${monoLatin}") format("woff2");`
+      + " unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }\n"
+      + "::highlight(dev-editor-data) { background-color: rgb(120 120 120 / 0.45); color: #b5b5b5; }"));
 
   let hidden = localStorage.getItem(`${STORE}hidden`) === "1";
   const raise = () => {

@@ -74,3 +74,12 @@ test("symbol: classColor both paints fill and stroke", () => {
   const layers = cim.data.symbol.symbolLayers[0].markerGraphics[0].symbol.symbolLayers;
   for (const l of layers) assert.deepEqual(l.color.slice(0, 3), [255, 0, 0]);
 });
+
+test("symbol: canvas helpers for WebGL", async () => {
+  const { markerExtent, strokeLayers } = await import("../src/shared/symbol.js");
+  const sym = { layers: [{ icon: "shape/circle", size: 10, offsetX: 2, strokeWidth: 2 }, { icon: "shape/square", size: 20 }] };
+  assert.equal(markerExtent(sym, 10), 5);   // scale 0.5: the square reaches 5, the circle 2.5 + 1 offset + 1 stroke
+  assert.equal(markerExtent({ layers: [sym.layers[0]] }, 10), 5 + 2 + 1);
+  const lines = strokeLayers({ layers: [{ type: "stroke", color: "#fff", width: 1 }, { type: "fill", color: "#000" }, { type: "stroke", color: "#000", width: 4, classColor: true, dash: [6, 3] }] }, { color: "#f00", opacity: 0.5 });
+  assert.deepEqual(lines.map((l) => [l.color, l.width, l.opacity]), [["#f00", 4, 0.5], ["#fff", 1, 0.5]]);
+});

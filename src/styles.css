@@ -29,7 +29,7 @@
   overflow: visible;
   pointer-events: none;
   color-scheme: dark;
-  font-family: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;
+  font-family: "Dev Editor Mono", "Roboto Mono", ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;
   font-size: 12px;
   line-height: 1.45;
   color: var(--ed-text);
@@ -39,7 +39,7 @@
 *, *::before, *::after { box-sizing: border-box; border-radius: 0; }
 [hidden] { display: none !important; }
 :focus-visible { outline: 2px solid var(--ed-signal); outline-offset: 1px; }
-.ed-toolbar, .ed-popup { pointer-events: auto; }
+.ed-toolbar, .ed-popup, .ed-menu { pointer-events: auto; }
 
 .ed-icon { fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 

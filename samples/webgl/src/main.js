@@ -10,6 +10,8 @@ import { CONFIG } from "./config.js";
 import { heightAt, makeTracks, makeSites, makeReadings, makeZones } from "./data.js";
 import { effective } from "./resolve.js";
 import { rampBytes, rampSteps, rampCss, rampRgbAt, position, RAMP_SCALES } from "./ramp.js";
+import { drawMarkers, markerExtent, fillPolygon, strokeLayers, toSVG } from "./symbol.js";
+import { ICONS } from "./icons.js";
 
 // ---------------------------------------------------------------- copy
 
@@ -103,35 +105,77 @@ const trackStyle = (chain) => ({
   color: effective(chain, "color", DERIVE),
   width: effective(chain, "width", DERIVE),
   opacity: effective(chain, "opacity", DERIVE),
+  symbol: effective(chain, "symbol"),
 });
+// A line style's strokes, bottom first: its layered symbol's, or one line
+const trackStrokes = (st) => (st.symbol?.layers?.length
+  ? strokeLayers(st.symbol, { color: st.color, opacity: st.opacity })
+  : [{ color: st.color, width: st.width, opacity: st.opacity }]);
+
+// Stacked fat lines: one object per stroke, sharing the class's geometry
+const lineResolution = new THREE.Vector2(1, 1);
+const DASH_UNITS = 0.12;   // world units per px of a dash pattern
+function lineStack(cls, order) {
+  return { cls, order, objs: [], geometry: new LineSegmentsGeometry(), total: 0 };
+}
+function setStackGeometry(stack, segs) {
+  stack.geometry.dispose();
+  stack.geometry = new LineSegmentsGeometry().setPositions(segs);
+  stack.total = segs.length / 6;
+  for (const o of stack.objs) {
+    o.geometry = stack.geometry;
+    if (o.material.dashed) o.computeLineDistances();
+  }
+}
+function setStackStrokes(stack, strokes, pr) {
+  while (stack.objs.length < strokes.length) {
+    const o = new LineSegments2(stack.geometry, new LineMaterial({ transparent: true, depthWrite: false }));
+    o.material.resolution.copy(lineResolution);
+    scene.add(o);
+    stack.objs.push(o);
+  }
+  while (stack.objs.length > strokes.length) {
+    const o = stack.objs.pop();
+    scene.remove(o);
+    o.material.dispose();
+  }
+  strokes.forEach((l, i) => {
+    const o = stack.objs[i], m = o.material;
+    o.renderOrder = stack.order + i * 0.01;
+    o.visible = l.width > 0;
+    m.color.set(l.color);
+    m.linewidth = l.width * pr;
+    m.opacity = l.opacity;
+    const dashed = !!l.dash?.length;
+    if (m.dashed !== dashed) { m.dashed = dashed; m.needsUpdate = true; }
+    if (dashed) {
+      m.dashSize = l.dash[0] * DASH_UNITS;
+      m.gapSize = (l.dash[1] ?? l.dash[0]) * DASH_UNITS;
+      o.computeLineDistances();
+    }
+  });
+}
+
 const trackData = makeTracks(trackClasses().map(({ c }) => c.id));
-const trackObjects = trackClasses().map(({ c }) => {
-  const material = new LineMaterial({ transparent: true, depthWrite: false });
-  const obj = new LineSegments2(new LineSegmentsGeometry(), material);
-  obj.userData.cls = c.id;
-  scene.add(obj);
-  return obj;
-});
+const trackStacks = trackClasses().map(({ c }) => lineStack(c.id, 0));
 
 function buildTracks() {
-  for (const obj of trackObjects) {
+  for (const stack of trackStacks) {
     const segs = [];
-    for (const t of trackData.filter((d) => d.cls === obj.userData.cls)) {
+    for (const t of trackData.filter((d) => d.cls === stack.cls)) {
       for (let i = 1; i < t.points.length; i++) {
         const [x0, z0] = t.points[i - 1], [x1, z1] = t.points[i];
         segs.push(x0, ground(x0, z0), z0, x1, ground(x1, z1), z1);
       }
     }
-    obj.geometry.dispose();
-    obj.geometry = new LineSegmentsGeometry().setPositions(segs);
-    obj.userData.total = segs.length / 6;
+    setStackGeometry(stack, segs);
   }
 }
 
 // Round points with a fill and an outline, each with its own opacity. size is
 // the whole diameter, outline included (px, times the pixel ratio).
 const pointUniforms = () => ({
-  size: { value: 1 }, fillOpacity: { value: 1 },
+  size: { value: 1 }, fillOpacity: { value: 1 }, map: { value: null }, useMap: { value: 0 },
   outline: { value: new THREE.Color() }, outlineWidth: { value: 0 }, outlineOpacity: { value: 1 },
 });
 const POINT_FRAGMENT = `
@@ -140,12 +184,21 @@ const POINT_FRAGMENT = `
   uniform vec3 outline;
   uniform float outlineWidth;
   uniform float outlineOpacity;
+  uniform sampler2D map;
+  uniform float useMap;
   varying vec3 vColor;
   void main() {
-    float d = length(gl_PointCoord - 0.5) * size;   // px from the centre
-    if (d > size * 0.5) discard;
-    bool edge = outlineWidth > 0.0 && d > size * 0.5 - outlineWidth;
-    gl_FragColor = edge ? vec4(outline, outlineOpacity) : vec4(vColor, fillOpacity);
+    if (useMap > 0.5) {
+      // A layered symbol, drawn into a sprite
+      gl_FragColor = texture2D(map, vec2(gl_PointCoord.x, 1.0 - gl_PointCoord.y));
+      if (gl_FragColor.a < 0.004) discard;
+    } else {
+      float d = length(gl_PointCoord - 0.5) * size;   // px from the centre
+      if (d > size * 0.5) discard;
+      bool edge = outlineWidth > 0.0 && d > size * 0.5 - outlineWidth;
+      gl_FragColor = edge ? vec4(outline, outlineOpacity) : vec4(vColor, fillOpacity);
+    }
+    #include <colorspace_fragment>
   }`;
 function setPointStyle(uniforms, st, pr) {
   uniforms.size.value = st.size * pr;
@@ -159,8 +212,31 @@ function setPointStyle(uniforms, st, pr) {
 const siteData = makeSites(CONFIG.sites.classes.map((c) => c.id));
 const siteStyle = (c) => {
   const v = (prop) => effective([CONFIG.sites, c], prop);
-  return { color: v("color"), size: v("size"), fillOpacity: v("fillOpacity"), outlineColor: v("outlineColor"), outlineWidth: v("outlineWidth"), outlineOpacity: v("outlineOpacity") };
+  return { color: v("color"), size: v("size"), fillOpacity: v("fillOpacity"), outlineColor: v("outlineColor"), outlineWidth: v("outlineWidth"), outlineOpacity: v("outlineOpacity"), symbol: v("symbol") };
 };
+// A class's layered symbol as a sprite: drawn into a canvas at its size on screen
+const sprites = new Map();   // class id -> { canvas, texture }
+function spriteFor(id, st, pr) {
+  let sp = sprites.get(id);
+  if (!sp) sprites.set(id, (sp = { canvas: document.createElement("canvas"), texture: null }));
+  const px = Math.ceil(markerExtent(st.symbol, st.size) * 2 * pr) + 2;
+  if (!sp.texture || sp.canvas.width !== px) {
+    // A new texture when the size changes (the GPU's copy can't be resized)
+    sp.texture?.dispose();
+    sp.canvas.width = sp.canvas.height = px;
+    sp.texture = new THREE.CanvasTexture(sp.canvas);
+    sp.texture.colorSpace = THREE.SRGBColorSpace;
+    sp.texture.generateMipmaps = false;
+    sp.texture.minFilter = THREE.LinearFilter;
+  }
+  const ctx = sp.canvas.getContext("2d");
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, px, px);
+  ctx.setTransform(pr, 0, 0, pr, px / 2, px / 2);
+  drawMarkers(ctx, st.symbol, { color: st.color, size: st.size, icons: ICONS });
+  sp.texture.needsUpdate = true;
+  return { texture: sp.texture, px };
+}
 const siteObjects = CONFIG.sites.classes.map((c) => {
   const material = new THREE.ShaderMaterial({
     vertexShader: `
@@ -231,8 +307,11 @@ function applyReadings() {
 const zoneData = makeZones(CONFIG.zones.classes.map((c) => c.id));
 const zoneStyle = (c) => {
   const v = (prop) => effective([CONFIG.zones, c], prop);
-  return { color: v("color"), fillOpacity: v("fillOpacity"), outlineColor: v("outlineColor"), outlineWidth: v("outlineWidth"), outlineOpacity: v("outlineOpacity") };
+  return { color: v("color"), fillOpacity: v("fillOpacity"), outlineColor: v("outlineColor"), outlineWidth: v("outlineWidth"), outlineOpacity: v("outlineOpacity"), symbol: v("symbol") };
 };
+const zoneStrokes = (st) => (st.symbol?.layers?.length
+  ? strokeLayers(st.symbol, { color: st.color })
+  : [{ color: st.outlineColor, width: st.outlineWidth, opacity: st.outlineOpacity }]);
 const zoneGeo = new THREE.PlaneGeometry(90, 90, 160, 160).rotateX(-Math.PI / 2);
 const zoneCanvas = Object.assign(document.createElement("canvas"), { width: 2048, height: 2048 });
 const zoneTexture = new THREE.CanvasTexture(zoneCanvas);
@@ -243,13 +322,8 @@ const zoneFill = new THREE.Mesh(zoneGeo, new THREE.MeshBasicMaterial({
 }));
 zoneFill.renderOrder = 0.5;
 scene.add(zoneFill);
-const zoneLines = CONFIG.zones.classes.map((c) => {
-  const obj = new LineSegments2(new LineSegmentsGeometry(), new LineMaterial({ transparent: true, depthWrite: false }));
-  obj.userData.cls = c.id;
-  obj.renderOrder = 0.6;
-  scene.add(obj);
-  return obj;
-});
+const zoneStacks = CONFIG.zones.classes.map((c) => lineStack(c.id, 0.6));
+const HATCH_SCALE = 2;   // texture px per symbol px, for hatches
 // Point in polygon (x, z), for picking
 const inRing = (ring, x, z) => {
   let inside = false;
@@ -266,9 +340,9 @@ function buildZones() {
   pos.needsUpdate = true;
   zoneGeo.computeVertexNormals();
   // Outlines: each edge cut into short pieces that follow the ground
-  for (const obj of zoneLines) {
+  for (const stack of zoneStacks) {
     const segs = [];
-    for (const z of zoneData.filter((d) => d.cls === obj.userData.cls)) {
+    for (const z of zoneData.filter((d) => d.cls === stack.cls)) {
       const pts = [];
       z.ring.forEach(([x0, z0], k) => {
         const [x1, z1] = z.ring[(k + 1) % z.ring.length];
@@ -280,8 +354,7 @@ function buildZones() {
         segs.push(x0, ground(x0, z0, 0.15), z0, x1, ground(x1, z1, 0.15), z1);
       });
     }
-    obj.geometry.dispose();
-    obj.geometry = new LineSegmentsGeometry().setPositions(segs);
+    setStackGeometry(stack, segs);
   }
 }
 function applyZones() {
@@ -290,23 +363,20 @@ function applyZones() {
   ctx.clearRect(0, 0, W, W);
   for (const z of zoneData) {
     const st = zoneStyle(CONFIG.zones.classes.find((c) => c.id === z.cls));
-    ctx.globalAlpha = st.fillOpacity;
-    ctx.fillStyle = st.color;
-    ctx.beginPath();
-    z.ring.forEach(([x, zz], k) => (k ? ctx.lineTo(toPx(x), toPx(zz)) : ctx.moveTo(toPx(x), toPx(zz))));
-    ctx.closePath();
-    ctx.fill();
+    const path = new Path2D();
+    z.ring.forEach(([x, zz], k) => (k ? path.lineTo(toPx(x), toPx(zz)) : path.moveTo(toPx(x), toPx(zz))));
+    path.closePath();
+    if (st.symbol?.layers?.length) fillPolygon(ctx, path, st.symbol, { color: st.color, scale: HATCH_SCALE });
+    else {
+      ctx.globalAlpha = st.fillOpacity;
+      ctx.fillStyle = st.color;
+      ctx.fill(path);
+    }
   }
   ctx.globalAlpha = 1;
   zoneTexture.needsUpdate = true;
   const pr = renderer.getPixelRatio();
-  for (const obj of zoneLines) {
-    const st = zoneStyle(CONFIG.zones.classes.find((c) => c.id === obj.userData.cls));
-    obj.material.color.set(st.outlineColor);
-    obj.material.linewidth = st.outlineWidth * pr;
-    obj.material.opacity = st.outlineOpacity;
-    obj.visible = st.outlineWidth > 0;
-  }
+  for (const stack of zoneStacks) setStackStrokes(stack, zoneStrokes(zoneStyle(CONFIG.zones.classes.find((c) => c.id === stack.cls))), pr);
 }
 
 // Symbology from CONFIG: a class's own value, else its layer's
@@ -315,36 +385,45 @@ function applySymbology() {
   applyReadings();
   applyZones();
   const pr = renderer.getPixelRatio();
-  for (const obj of trackObjects) {
-    const { chain } = trackClasses().find(({ c }) => c.id === obj.userData.cls);
-    const st = trackStyle(chain);
-    obj.material.color.set(st.color);
-    obj.material.linewidth = st.width * pr;
-    obj.material.opacity = st.opacity;
+  for (const stack of trackStacks) {
+    const { chain } = trackClasses().find(({ c }) => c.id === stack.cls);
+    setStackStrokes(stack, trackStrokes(trackStyle(chain)), pr);
   }
   for (const obj of siteObjects) {
     const st = siteStyle(CONFIG.sites.classes.find((k) => k.id === obj.userData.cls));
-    obj.material.uniforms.color.value.set(st.color);
-    setPointStyle(obj.material.uniforms, st, pr);
+    const u = obj.material.uniforms;
+    u.color.value.set(st.color);
+    setPointStyle(u, st, pr);
+    if (st.symbol?.layers?.length) {
+      const { texture, px } = spriteFor(obj.userData.cls, st, pr);
+      u.map.value = texture;
+      u.useMap.value = 1;
+      u.size.value = px;
+    } else u.useMap.value = 0;
   }
   renderLegend();
 }
 
 // ---------------------------------------------------------------- legend, readout
 
+// A class's layered symbol as SVG for the legend, or null without one
+const legendSvg = (st, geometry) => (st.symbol?.layers?.length
+  ? toSVG(st.symbol, { color: st.color, opacity: st.opacity, icons: ICONS, geometry, box: 16 })
+  : null);
 function legendItems(listId, items, kind) {
-  document.getElementById(listId).replaceChildren(...items.map(({ c, color }) => {
+  document.getElementById(listId).replaceChildren(...items.map(({ c, color, svg }) => {
     const li = document.createElement("li");
-    li.innerHTML = `<span class="swatch swatch-${kind}"></span><span></span>`;
-    li.firstChild.style.background = color;
+    li.innerHTML = svg ? `<span class="swatch swatch-symbol">${svg}</span><span></span>` : `<span class="swatch swatch-${kind}"></span><span></span>`;
+    if (!svg) li.firstChild.style.background = color;
     li.lastChild.textContent = STRINGS.legend.classes[c.id];
     return li;
   }));
 }
 function renderLegend() {
-  legendItems("legend-tracks", trackClasses().map(({ chain, c }) => ({ c, color: trackStyle(chain).color })), "line");
-  legendItems("legend-sites", CONFIG.sites.classes.map((c) => ({ c, color: siteStyle(c).color })), "point");
-  legendItems("legend-zones", CONFIG.zones.classes.map((c) => ({ c, color: zoneStyle(c).color })), "polygon");
+  const item = (c, st, geometry) => ({ c, color: st.color, svg: legendSvg(st, geometry) });
+  legendItems("legend-tracks", trackClasses().map(({ chain, c }) => item(c, trackStyle(chain), "line")), "line");
+  legendItems("legend-sites", CONFIG.sites.classes.map((c) => item(c, siteStyle(c), "point")), "point");
+  legendItems("legend-zones", CONFIG.zones.classes.map((c) => item(c, zoneStyle(c), "polygon")), "polygon");
   rampLegend("legend-readings", CONFIG.readings);
   rampLegend("legend-terrain", CONFIG.terrain);
 }
@@ -377,7 +456,8 @@ function resize() {
   renderer.setSize(w, h, false);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
-  for (const obj of [...trackObjects, ...zoneLines]) obj.material.resolution.set(w * renderer.getPixelRatio(), h * renderer.getPixelRatio());
+  lineResolution.set(w * renderer.getPixelRatio(), h * renderer.getPixelRatio());
+  for (const stack of [...trackStacks, ...zoneStacks]) for (const o of stack.objs) o.material.resolution.copy(lineResolution);
 }
 addEventListener("resize", resize);
 
@@ -385,7 +465,7 @@ const clock = new THREE.Clock();
 renderer.setAnimationLoop(() => {
   const dt = clock.getDelta();
   if (playing) progress = (progress + (dt * CONFIG.playSpeed) / 10) % 1;
-  for (const obj of trackObjects) obj.geometry.instanceCount = Math.ceil(obj.userData.total * (0.15 + 0.85 * progress));
+  for (const stack of trackStacks) stack.geometry.instanceCount = Math.ceil(stack.total * (0.15 + 0.85 * progress));
   controls.update();
   // The CPU time render() takes, smoothed (for the dev editor's Performance mode)
   const t0 = performance.now();
@@ -438,14 +518,15 @@ function pick(event) {
     }
   }
   let best = null;
-  for (const obj of trackObjects) {
-    const { chain, c } = trackClasses().find(({ c: k }) => k.id === obj.userData.cls);
-    const reach = trackStyle(chain).width / 2 + 4;
-    const pos = obj.geometry.attributes.instanceStart;
-    const shown = Math.min(obj.geometry.instanceCount, pos.count);
+  for (const stack of trackStacks) {
+    const { chain, c } = trackClasses().find(({ c: k }) => k.id === stack.cls);
+    const reach = Math.max(...trackStrokes(trackStyle(chain)).map((l) => l.width)) / 2 + 4;
+    const geo = stack.geometry;
+    const pos = geo.attributes.instanceStart;
+    const shown = Math.min(geo.instanceCount, pos.count);
     for (let i = 0; i < shown; i++) {
       const a = toScreen(pos.getX(i), pos.getY(i), pos.getZ(i));
-      const b = toScreen(obj.geometry.attributes.instanceEnd.getX(i), obj.geometry.attributes.instanceEnd.getY(i), obj.geometry.attributes.instanceEnd.getZ(i));
+      const b = toScreen(geo.attributes.instanceEnd.getX(i), geo.attributes.instanceEnd.getY(i), geo.attributes.instanceEnd.getZ(i));
       const dx = b[0] - a[0], dy = b[1] - a[1];
       const t = Math.max(0, Math.min(1, ((px - a[0]) * dx + (py - a[1]) * dy) / (dx * dx + dy * dy || 1)));
       const d = Math.hypot(a[0] + t * dx - px, a[1] + t * dy - py);
@@ -534,20 +615,21 @@ if (import.meta.env.DEV) {
           label: STRINGS.legend.tracks,
           node: CONFIG.tracks,
           props: {
+            symbol: { type: "symbol", replaces: ["width"] },
             width: { type: "number", min: 0.5, max: 8, step: 0.5, unit: "px" },
             opacity: { type: "opacity" },
             color: { type: "color" },
           },
-          own: ["width", "opacity"],
+          own: ["symbol", "width", "opacity"],
           derive: DERIVE,
           children: {
             key: "groups",
             label: (g) => STRINGS.legend.groups[g.id],
-            own: ["color", "width", "opacity"],
+            own: ["symbol", "color", "width", "opacity"],
             children: {
               key: "classes",
               label: (c) => STRINGS.legend.classes[c.id],
-              own: ["color", "width", "opacity"],
+              own: ["symbol", "color", "width", "opacity"],
             },
           },
         },
@@ -556,12 +638,12 @@ if (import.meta.env.DEV) {
           geometry: "point",
           label: STRINGS.legend.sites,
           node: CONFIG.sites,
-          props: { ...pointProps, color: { type: "color" } },
-          own: ["size", "fillOpacity", "outlineColor", "outlineWidth", "outlineOpacity"],
+          props: { symbol: { type: "symbol", replaces: ["fillOpacity", "outlineColor", "outlineWidth", "outlineOpacity"] }, ...pointProps, color: { type: "color" } },
+          own: ["symbol", "size", "fillOpacity", "outlineColor", "outlineWidth", "outlineOpacity"],
           children: {
             key: "classes",
             label: (c) => STRINGS.legend.classes[c.id],
-            own: ["color", "size", "fillOpacity", "outlineColor", "outlineWidth", "outlineOpacity"],
+            own: ["symbol", "color", "size", "fillOpacity", "outlineColor", "outlineWidth", "outlineOpacity"],
           },
         },
         {
@@ -570,17 +652,18 @@ if (import.meta.env.DEV) {
           label: STRINGS.legend.zones,
           node: CONFIG.zones,
           props: {
+            symbol: { type: "symbol", replaces: ["fillOpacity", "outlineColor", "outlineWidth", "outlineOpacity"] },
             color: { type: "color", label: "Fill colour" },
             fillOpacity: { type: "opacity" },
             outlineColor: { type: "color" },
             outlineWidth: { type: "number", min: 0, max: 8, step: 0.25, unit: "px" },
             outlineOpacity: { type: "opacity" },
           },
-          own: ["fillOpacity", "outlineColor", "outlineWidth", "outlineOpacity"],
+          own: ["symbol", "fillOpacity", "outlineColor", "outlineWidth", "outlineOpacity"],
           children: {
             key: "classes",
             label: (c) => STRINGS.legend.classes[c.id],
-            own: ["color", "fillOpacity", "outlineColor", "outlineWidth", "outlineOpacity"],
+            own: ["symbol", "color", "fillOpacity", "outlineColor", "outlineWidth", "outlineOpacity"],
           },
         },
         {

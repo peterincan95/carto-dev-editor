@@ -34,6 +34,8 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #15191d; }
 .swatch-line { width: 18px; height: 3px; }
 .legend-ramp-bar { height: 10px; box-shadow: 0 0 0 1px rgb(255 255 255 / 0.15); }
 .legend-ramp-ends { display: flex; justify-content: space-between; margin-top: 3px; font-size: 0.8rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.swatch-symbol { display: inline-flex; width: 16px; height: 16px; }
+.swatch-symbol svg { width: 100%; height: 100%; overflow: visible; }
 .swatch-polygon { width: 14px; height: 11px; border: 1.5px solid #fff; border-radius: 2px; }
 .swatch-point { width: 11px; height: 11px; border-radius: 50%; box-shadow: 0 0 0 1.5px #111; }
 

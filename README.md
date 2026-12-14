@@ -39,7 +39,9 @@ That's all Copy, Style and Global settings need. The AI features (Ask Claude in 
 - **Ignore its own map clicks and hovers while a mode is on**: `document.body.dataset.devEditorMode` is set then (e.g. `"copy"`).
 - **Keep its look in the config modules**, read when drawing, and redraw in one function (`refresh`), so the editor can change a value and call it.
 - **Draw symbol hierarchies with the resolver.** Copy `src/shared/resolve.js` into the app (it has no dependencies, so builds never depend on the editor) and work out each property with `effective([layer, group, cls], "color", { color: "lighten" })`.
-- **Draw layered symbols (ArcGIS).** Set the plugin's `icons` option, copy `src/shared/symbol.js` into the app, and give a layer entry a prop of type `symbol` (listed in `own` at each level, like any prop). Draw a class with `toCIM(effective(chain, "symbol"), { color, size, opacity, icons: ICONS })`, importing `ICONS` from the icons module, and show it in a legend with `toSVG(...)`. Keep the simple symbol as the fallback for levels with no symbol.
+- **Draw layered symbols.** Set the plugin's `icons` option, copy `src/shared/symbol.js` into the app, and give a layer entry a prop of type `symbol` (listed in `own` at each level, like any prop). Keep the simple symbol as the fallback for levels with no symbol, and show symbols in a legend with `toSVG(...)`.
+  - *ArcGIS:* draw a class with `toCIM(effective(chain, "symbol"), { color, size, opacity, icons: ICONS })`, importing `ICONS` from the icons module.
+  - *WebGL:* paint point symbols into a sprite with `drawMarkers(ctx, symbol, { color, size, icons })` (`markerExtent()` gives its size), polygon fills and hatches into a texture with `fillPolygon(ctx, path, symbol, { color })`, and draw `strokeLayers(symbol, { color })` as stacked lines, bottom first. `samples/webgl/src/main.js` does all three.
 - **Say what each layer draws:** `geometry: "point" | "line" | "polygon"` on a layer entry (ArcGIS layers are read from the layer), so the tree shows the right swatches.
 - **Draw continuous data with the colour ramps.** Copy `src/shared/ramp.js` and `src/shared/colormaps.js` into the app (no dependencies) and keep each ramp in config as `colormap: "scm/lajolla", reverseColormap: false`, plus `rampMin`, `rampMax` and `scale` (linear, log or sqrt) for a continuous layer. Draw with `rampAt(cfg.colormap, position(value, cfg), cfg.reverseColormap)`, `rampStops(cfg)` (ArcGIS colour visual variables) or `rampBytes()` (a WebGL lookup texture). Discrete classes need nothing new: Symbology writes their colours.
 - **Name its main settings.** As each feature is added, add the few config values that change its look most to `main` in the `settings` registration (a fog feature: its density, not its near and far clip). The rest stay a + away in Global settings, so the panel stays short as the config grows.
@@ -114,7 +116,7 @@ The registration format is documented at the top of `src/modes/symbology.js`, an
 
 To update the ramps to the libraries' latest releases, run `npm run colormaps`: it downloads both packages from PyPI into a temporary folder (needs Python with pip) and rebuilds `src/shared/colormaps.js`. Copy the new file into apps that use it.
 
-**Layered symbols.** A level whose layer has a `symbol` prop shows a **Symbol** row at the top of its settings. Click its swatch to pick a simple symbol (circle, square, pin… or, for polygons, solid, outline, hatch), or **Edit** to open the symbol editor beside the panel. The format is documented at the top of `src/shared/symbol.js`, and drawn as [CIM symbols](https://developers.arcgis.com/javascript/latest/api-reference/esri-symbols-CIMSymbol.html) in 2D and 3D.
+**Layered symbols.** A level whose layer has a `symbol` prop shows a **Symbol** row at the top of its settings. Click its swatch to pick a simple symbol (circle, square, pin… or, for polygons, solid, outline, hatch), or **Edit** to open the symbol editor beside the panel. The format is documented at the top of `src/shared/symbol.js`, and drawn as [CIM symbols](https://developers.arcgis.com/javascript/latest/api-reference/esri-symbols-CIMSymbol.html) in ArcGIS 2D and 3D, and as sprites, textures and stacked lines in WebGL.
 
 - A symbol is a stack of layers, top first: for points, shapes and icons (size, offset, rotation, fill, stroke, each with its opacity); for lines and polygons, strokes (width, dashes, ends), fills and hatches. Add, hide, remove and reorder layers (drag a row, or its arrow).
 - **Inherits class colour** picks the one part that each class draws in its own colour: a house icon's fill, or the circle behind it (a marker's fill, stroke or both). Classes below then only need their colour.
@@ -189,6 +191,7 @@ src/index.js         startEditor(), the registry, the toolbar and shortcuts
 src/session.js       staged edits, undo/redo, save
 src/ui.js            popup, highlight, toasts, icons
 src/styles.css       the editor's look (inside a shadow root, so it and the app can't restyle each other)
+src/fonts/           Roboto Mono, the editor's typeface (bundled, Apache 2.0)
 src/modes/copy.js    Copy mode
 src/modes/style.js   Style mode
 src/modes/symbology.js  Symbology mode (and its registration format)
@@ -222,7 +225,8 @@ samples/arcgis       ArcGIS sample: 2D map (index.html) and 3D scene (scene.html
                      symbols, polygon districts, class breaks, continuous points (colour visual variable) and an
                      elevation raster (MediaLayer canvas)
 samples/webgl        three.js sample: terrain as an elevation raster on a ramp texture, fat lines, point classes with
-                     fill and outline opacity, polygon zones draped on the terrain, continuous points, lighting
+                     fill and outline opacity, polygon zones draped on the terrain, layered symbols (point sprites,
+                     painted fills and hatches, stacked dashed lines), continuous points, lighting
 test/                node --test
 ```
 
@@ -254,6 +258,6 @@ npm test
 2. ~~Style mode: pick an element, edit the stylesheet rules that style it~~
 3. ~~Symbology and tunables for WebGL maps, with a symbol hierarchy (inherit, override, derive)~~
 4. ~~ArcGIS adapter (read renderers automatically) and a map/scene settings mode (basemap, lighting)~~
-5. Layered symbols drawn in WebGL (the same format as ArcGIS's)
+5. ~~Layered symbols, drawn by ArcGIS (CIM) and WebGL~~
 6. A Claude skill and CLAUDE.md rules for adding the editor to new projects and growing it with features
 6. ~~Prompting Claude from the editor: proofread a block, request changes to one element~~

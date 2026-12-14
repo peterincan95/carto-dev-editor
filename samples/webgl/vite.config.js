@@ -16,6 +16,7 @@ export default defineConfig({
       copy: ["src/strings.js"],
       css: ["src/style.css"],
       config: ["src/config.js"],
+      icons: "src/icons.js",
     }),
   ],
 });
