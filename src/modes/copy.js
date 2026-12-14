@@ -174,6 +174,19 @@ export const copyMode = {
       return found;
     }
 
+    // Edits kept from before a reload (session.restore)
+    ui.session.addApplier((edit) => {
+      if (edit.kind !== "value" || !ui.options.copy.some((c) => c.file === edit.file)) return null;
+      return (v) => {
+        const entry = collect(ui.options.copy).find((e) => e.file === edit.file && e.path.join("|") === edit.path.join("|"));
+        if (!entry?.set) return;
+        const shown = entry.value;
+        entry.set(v);
+        patchPage(shown, v);
+        reindex();
+      };
+    });
+
     // One commit for a set of string changes: [{ entry, to }]
     function commit(changes) {
       if (!changes.length) return;
@@ -354,6 +367,7 @@ export const copyMode = {
         sizeKey: fields.some((f) => f.editor) ? "copy-rich" : "copy",
         footer: [proofBtn],
         onCancel: () => { req?.cancel(); fields.forEach((f) => f.revert()); },
+        isDirty: () => fields.some((f) => f.changes().length > 0),
         onApply: async () => {
           req?.cancel();
           fields.forEach((f) => f.revert());
@@ -431,6 +445,7 @@ export const copyMode = {
         else ui.highlight.show(first.rect, "data · not copy", "muted");
       },
       pick(e) {
+        if (!ui.popup.leave()) return;
         const found = copyAt(e);
         if (!found.length) return ui.toast("No text here.");
         if (!found.some((f) => f.entries.length)) {

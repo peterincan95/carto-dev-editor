@@ -25,7 +25,7 @@
 // declaration has accept and reject buttons, and a suggested rule can be
 // accepted or rejected whole. Apply keeps what's shown, suggestions not yet
 // reviewed included. An instruction with any part CSS can't do gets no
-// edits, and a note pointing to the project's chat. The request runs Claude Code on the dev server
+// edits, and a note pointing to where it can be done. The request runs Claude Code on the dev server
 // (server/ai.js has what Claude is told).
 //
 // Only the stylesheets in the plugin's `css` option are shown and edited.
@@ -136,6 +136,26 @@ export const styleMode = {
     }
 
     const keyOf = (r) => `css|${r.file}|${normSelector(r.selector)}|${r.occurrence}`;
+
+    // Edits kept from before a reload (session.restore): a rule by file, selector and occurrence
+    ui.session.addApplier((edit) => {
+      if (edit.kind !== "css" || !files.includes(edit.file)) return null;
+      const find = () => allRules().find((r) => r.file === edit.file && normSelector(r.selector) === normSelector(edit.selector) && r.occurrence === edit.occurrence)?.rule;
+      let added = null;
+      return (v) => {
+        const sheet = sheetFor(edit.file);
+        let rule = (added && sheet && [...sheet.cssRules].includes(added)) ? added : find();
+        if (v === undefined) {
+          if (edit.add && rule && sheet) { const i = [...sheet.cssRules].indexOf(rule); if (i >= 0) sheet.deleteRule(i); }
+          return;
+        }
+        if (!rule && edit.add && sheet) {
+          sheet.insertRule(`${edit.selector} {}`, sheet.cssRules.length);
+          rule = added = sheet.cssRules[sheet.cssRules.length - 1];
+        }
+        if (rule) rule.style.cssText = stripComments(v);
+      };
+    });
 
     // Rule bodies as staged this session, else as in the file (null: not found in it)
     async function sources(rules) {
@@ -580,6 +600,9 @@ export const styleMode = {
             : [h("p", { class: "ed-note" }, "No rules in the editable stylesheets match this element. Pick a parent above, or add a new rule (+).")]),
           inheritedEl,
         ],
+        isDirty: () => editors.some((e) => e.pending.size > 0 || (e.dirty && e.editable && dropEmpty(e.text) !== e.source))
+          || [...varEdits.values()].some((v) => v.value !== v.original)
+          || newRules.some((nr) => dropEmpty(nr.text).trim()),
         onCancel: () => {
           aiReq?.cancel();
           for (const e of editors) if (e.dirty) e.r.rule.style.cssText = e.original;
@@ -653,6 +676,7 @@ export const styleMode = {
         ui.highlight.show(el.getBoundingClientRect(), describe(el));
       },
       pick(e) {
+        if (!ui.popup.leave()) return;
         if (e.target instanceof Element && e.target !== document.documentElement) open(e.target, { x: e.clientX, y: e.clientY });
       },
     };

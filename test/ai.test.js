@@ -117,3 +117,36 @@ test("ai-symbology: class breaks are checked against the level's class count", a
   assert.deepEqual(out.changes.map((c) => c.value), [[0, 20, 60, 100]]);
   assert.equal(out.skipped.length, 2);
 });
+
+test("ai-settings: checked values, unknown ids and bad values left out; out of scope points elsewhere", async () => {
+  const settings = [
+    { id: "S1", label: "Sun intensity", type: "number", min: 0, max: 5, value: 2.2 },
+    { id: "S2", label: "Background color", type: "color", value: "#15191d" },
+    { id: "S3", label: "Mode", type: "select", options: ["day", "night"], value: "day" },
+  ];
+  const run = (data) => createAi({ claude: fake(data), css: [], root: "/p" })["ai-settings"]({ instruction: "warmer", settings });
+  const out = await run({ summary: "Warmer.", outOfScope: "", askIn: "chat", changes: [
+    { id: "S1", value: "3" }, { id: "S2", value: "\"#FFAA00\"" }, { id: "S3", value: "dusk" }, { id: "S9", value: "1" }, { id: "S1", value: "9" },
+  ] });
+  assert.deepEqual(out.changes, [{ id: "S1", value: 3 }, { id: "S2", value: "#ffaa00" }]);
+  assert.equal(out.skipped.length, 2);
+  assert.match(fake.last.prompt, /id: S1\nsetting: Sun intensity\ntype: number, min 0, max 5/);
+  assert.match(fake.last.system, /You are working in Global settings/);
+  const scoped = await run({ summary: "", outOfScope: "the legend's font", askIn: "Style", changes: [{ id: "S1", value: "3" }] });
+  assert.deepEqual([scoped.askIn, scoped.changes], ["Style", []]);
+  // Its own mode, or nonsense, means the chat
+  assert.equal((await run({ summary: "", outOfScope: "x", askIn: "Global settings", changes: [] })).askIn, "chat");
+  assert.equal((await run({ summary: "", outOfScope: "x", askIn: "Elsewhere", changes: [] })).askIn, "chat");
+});
+
+test("curves: points in 0–1, x ascending, 2 to 32", async () => {
+  const { checkValue } = await import("../server/ai.js");
+  const def = { type: "curve" };
+  assert.deepEqual(checkValue(def, [[0, 0], [0.3, 0.7], [1, 1]]).value, [[0, 0], [0.3, 0.7], [1, 1]]);
+  assert.ok(checkValue(def, [[0, 0]]).error);
+  assert.ok(checkValue(def, [[0, 0], [0.5, 1.2], [1, 1]]).error);
+  assert.ok(checkValue(def, [[0, 0], [0.6, 0.5], [0.4, 0.6], [1, 1]]).error);
+  assert.ok(checkValue(def, "linear").error);
+  assert.ok(checkValue({ type: "datetime" }, "2026-07-01T14:00:00Z").value);
+  assert.ok(checkValue({ type: "datetime" }, "tomorrow").error);
+});

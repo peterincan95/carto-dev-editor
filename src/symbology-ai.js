@@ -4,12 +4,15 @@
 // reject; accepting stages it (one undo step), rejecting puts the value back.
 // Closing the panel or leaving the mode rejects what's left. Library icons a
 // suggested symbol uses are shown at once and copied into the project only
-// when it's accepted. An instruction with any part beyond these values gets
-// no edits, and a note pointing to the project's chat. The request runs Claude Code on the dev server
-// (server/ai.js has what Claude is told).
+// when it's accepted. A continuous ramp's custom curve counts as a property
+// of the level with its scale (the curve key); accepting a curve switches the
+// scale to custom too. An instruction with any part beyond these values gets
+// no edits, and a note pointing to where it can be done. The request runs
+// Claude Code on the dev server (server/ai.js has what Claude is told).
 import { h, icon, iconButton, request, aiRequest, outOfScopeNote } from "./ui.js";
 import { humanize, pathText } from "./config.js";
 import { toSVG } from "./shared/symbol.js";
+import { curveAt } from "./shared/ramp.js";
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const MAX_LEVELS = 200;
@@ -76,10 +79,17 @@ export function createSymbologyAsk(ctx) {
     if (open) requestAnimationFrame(() => input?.focus());
   }
 
+  // Curve keys of the layer's scales: curve key -> its scale prop
+  const curvesOf = (layer) => new Map(Object.entries(layer.props ?? {})
+    .filter(([, d]) => d.type === "scale").map(([k, d]) => [d.curve ?? "curve", k]));
+  const CURVE_DEF = { type: "curve", label: "Custom curve" };
+  const defOf = (node, p) => node.layer.props[p] ?? (curvesOf(node.layer).has(p) ? CURVE_DEF : {});
+
   // ---- the request: the level, the levels below it, and their properties
   async function ask(instruction, node, row, send) {
     result.hidden = true;
     rejectAll();
+    const curves = curvesOf(node.layer);
     const levels = [];
     const ids = new Map();
     const walk = (n) => {
@@ -90,6 +100,8 @@ export function createSymbologyAsk(ctx) {
       const managed = ctx.managedBy(n);
       const props = (n.desc.own ?? []).filter((p) => n.layer.props[p] && !managed.has(p))
         .filter((p) => n.layer.props[p].type !== "breaks" || ctx.virtual(n, p));
+      // A scale set on this level brings its curve along
+      for (const [ck, sk] of curves) if (props.includes(sk) && !ctx.inheritable(n, sk)) props.push(ck);
       const valueOf = (p) => ctx.virtual(n, p)?.value ?? ctx.value(n, p);
       const counts = Object.fromEntries(props.filter((p) => ctx.virtual(n, p)).map((p) => [p, ctx.virtual(n, p).count]));
       levels.push({
@@ -104,6 +116,7 @@ export function createSymbologyAsk(ctx) {
     };
     walk(node);
     const props = Object.fromEntries(Object.entries(node.layer.props ?? {}).map(([k, d]) => [k, { ...d }]));
+    for (const ck of curves.keys()) if (levels.some((l) => l.props.includes(ck))) props[ck] = { ...CURVE_DEF };
     req = aiRequest("ai-symbology", {
       instruction,
       layer: { label: node.layer.label ?? humanize(node.layer.id), geometry: ctx.geometryOf(node.layer) ?? null, picked: node.label },
@@ -140,9 +153,14 @@ export function createSymbologyAsk(ctx) {
       const from = virtual ? virtual.value : node.obj[c.prop];
       const to = c.value === null ? undefined : c.value;
       if (same(from, to)) continue;
-      const def = node.layer.props[c.prop] ?? {};
+      const def = defOf(node, c.prop);
       // What accepting writes: the prop itself, or (class breaks) each class's range
       const edits = virtual ? virtual.edits(to) : [{ path: [...node.path, c.prop], from, to }];
+      // A curve draws only on a custom scale
+      const sk = def.type === "curve" ? curvesOf(node.layer).get(c.prop) : null;
+      if (sk && node.obj[sk] !== "custom" && !res.changes.some((o) => o.level === c.level && o.prop === sk)) {
+        edits.push({ path: [...node.path, sk], from: node.obj[sk], to: "custom" });
+      }
       suggestions.push({
         key: `${keyOf(node)}|${c.prop}`, node, file: node.file, prop: c.prop, def, edits,
         label: `${node.label} · ${(def.label ?? humanize(c.prop)).toLowerCase()}`,
@@ -165,6 +183,7 @@ export function createSymbologyAsk(ctx) {
 
   // A value as shown in a suggestion: a colour chip, a symbol, or text
   function valueEl(s, v, node) {
+    if (s.def.type === "curve") return curveIcon(v);
     if (v === undefined) return h("span", { class: "ed-note" }, "inherit");
     if (s.def.type === "color") return h("span", { class: "ed-sugg-value" }, h("span", { class: "ed-swatch", style: `background:${v}` }), v);
     if (s.def.type === "symbol") {
@@ -175,6 +194,15 @@ export function createSymbologyAsk(ctx) {
     const t = typeof v === "object" ? JSON.stringify(v) : String(v);
     return h("span", { class: "ed-sugg-value" }, t.length > 40 ? `${t.slice(0, 40)}…` : t);
   }
+  // A small drawing of a curve
+  function curveIcon(points) {
+    const f = curveAt(points);
+    const d = Array.from({ length: 21 }, (_, i) => { const x = i / 20; return `${i ? "L" : "M"}${(x * 36 + 2).toFixed(1)} ${(20 - Math.max(0, Math.min(1, f(x))) * 18).toFixed(1)}`; }).join(" ");
+    const span = h("span", { class: "ed-sugg-value" });
+    span.innerHTML = `<svg width="40" height="22" viewBox="0 0 40 22" aria-label="Curve"><rect x="2" y="2" width="36" height="18" fill="none" stroke="currentColor" stroke-opacity="0.3"/><path d="${d}" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>`;
+    return span;
+  }
+
   function renderList() {
     list.replaceChildren(...suggestions.map((s) => h("div", { class: "ed-sugg", "data-mark": "changed" },
       h("div", { class: "ed-sugg-head" },

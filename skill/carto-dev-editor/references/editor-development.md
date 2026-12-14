@@ -40,7 +40,9 @@ compatible, or update the projects that use them (ask first).
   (unknown ids, values outside a type or range, files not listed: skipped
   and reported). Every instruction-taking request includes the scope rule:
   if any part is outside what it may change, no edits at all, and the
-  editor points to the project's Claude Code chat.
+  editor points to where it can be done (`askIn`: another mode, or the
+  project's Claude Code chat). A new mode's Ask Claude adds itself to
+  `ASK_IN` and `EDITOR_PARTS` in `server/ai.js`.
 - Tests: `npm test` (`node --test`). Add tests for anything parsed,
   rewritten, resolved or checked on the server.
 - README: update the mode's section, "What the app needs to do" when apps

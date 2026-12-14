@@ -89,18 +89,22 @@ export function createPopup(root) {
   }
 
   // footer: buttons on the left of the footer (Copy mode's Proofread)
-  function open({ title, subtitle, actions = [], footer = [], body, at, onApply, onCancel, applyLabel = "Apply", wide = false, sizeKey = wide ? "wide" : "narrow" }) {
-    cancel();
+  // isDirty: a popup that holds changes until Apply (Copy, Style). Its footer
+  // reads Discard / Apply, Apply is on only with changes, and closing it any
+  // other way (×, Esc, picking something else, another mode) is refused while
+  // it has changes: see leave().
+  function open({ title, subtitle, actions = [], footer = [], body, at, onApply, onCancel, isDirty = null, applyLabel = "Apply", cancelLabel = null, wide = false, sizeKey = wide ? "wide" : "narrow" }) {
+    cancel(true);
     const status = h("div", { class: "ed-status", role: "status" });
     const apply = h("button", { type: "button", class: "ed-btn ed-btn-primary" }, applyLabel);
-    const cancelBtn = h("button", { type: "button", class: "ed-btn" }, onApply ? "Cancel" : "Close");
+    const cancelBtn = h("button", { type: "button", class: "ed-btn" }, cancelLabel ?? (isDirty ? "Discard" : onApply ? "Cancel" : "Close"));
     const backBtn = iconButton("back", "Back", () => onBack?.(), { hidden: true });
     const titleEl = h("div", { class: "ed-popup-title" }, title);
     const subtitleEl = h("div", { class: "ed-popup-subtitle", hidden: !subtitle }, subtitle ?? "");
     const actionsEl = h("span", { class: "ed-popup-actions" }, actions);
     const header = h("header", { class: "ed-popup-header" },
       backBtn, h("div", { class: "ed-popup-heading" }, titleEl, subtitleEl),
-      actionsEl, iconButton("x", "Close", () => cancel()));
+      actionsEl, iconButton("x", "Close", () => { if (leave()) cancel(true); }));
     const bodyEl = h("div", { class: "ed-popup-body" }, body);
     const el = h("div", { class: `ed-popup${wide ? " ed-popup-wide" : ""}`, role: "dialog", "aria-label": title },
       header, bodyEl,
@@ -179,20 +183,43 @@ export function createPopup(root) {
       status.dataset.kind = kind;
     }
     // editing: it holds a change that isn't applied yet (Apply / Cancel), not a panel whose changes apply as made
-    const me = { el, onCancel, setStatus, update, apply: () => apply.click(), editing: !!onApply };
+    const me = { el, onCancel, setStatus, update, apply: () => apply.click(), editing: !!onApply, isDirty, warn: null };
     current = me;
+
+    // Apply only with something to apply; re-checked after anything happens in the popup
+    if (isDirty) {
+      const check = () => {
+        const dirty = !!isDirty();
+        if (apply.dataset.busy === undefined) apply.disabled = !dirty;
+        el.classList.toggle("ed-popup-dirty", dirty);
+        if (!dirty && status.dataset.kind === "warn") setStatus("");
+      };
+      me.check = check;
+      for (const t of ["input", "change", "click", "keyup", "pointerup"]) el.addEventListener(t, () => setTimeout(check), true);
+      me.warn = () => {
+        setStatus("Not applied", "warn");
+        el.classList.remove("ed-popup-shake");
+        void el.offsetWidth;
+        el.classList.add("ed-popup-shake");
+        apply.focus();
+      };
+      requestAnimationFrame(check);
+    }
 
     apply.addEventListener("click", async () => {
       apply.disabled = true;
+      apply.dataset.busy = "";
       try {
         await onApply();
         if (current === me) close();
       } catch (err) {
         setStatus(err.message, "error");
         apply.disabled = false;
+      } finally {
+        delete apply.dataset.busy;
       }
     });
-    cancelBtn.addEventListener("click", cancel);
+    cancelBtn.addEventListener("click", () => cancel(true));
 
     const place = (x, y) => {
       const r = el.getBoundingClientRect();
@@ -213,14 +240,24 @@ export function createPopup(root) {
     return me;
   }
 
-  function cancel() {
-    if (!current) return;
+  // OK to close the popup: true unless it holds changes not applied yet (then it says so instead)
+  function leave() {
+    if (!current?.isDirty?.()) return true;
+    current.warn();
+    return false;
+  }
+
+  // Close and throw away what isn't applied. Without force, a popup with changes stays (leave()).
+  function cancel(force = false) {
+    if (!current) return true;
+    if (!force && !leave()) return false;
     const { onCancel } = current;
     close();
     onCancel?.();
+    return true;
   }
 
-  return { open, cancel, close, isOpen: () => current != null, current: () => current };
+  return { open, cancel, close, leave, isOpen: () => current != null, current: () => current };
 }
 
 /**
@@ -238,10 +275,13 @@ export function aiRequest(name, body, label = "Asking Claude") {
 }
 
 // An Ask Claude answer that was out of scope: what's outside, and where to ask instead
+// (askIn: another part of the editor, or "chat")
 export const outOfScopeNote = (res) => h("div", { class: "ed-ai-scope", role: "status" },
   h("p", { class: "ed-ai-summary" }, `Out of scope: ${res.outOfScope}.`),
   res.summary ? h("p", { class: "ed-note" }, res.summary) : null,
-  h("p", { class: "ed-note" }, "Nothing was changed. Ask for this in the project's Claude Code chat."));
+  h("p", { class: "ed-note" }, res.askIn && res.askIn !== "chat"
+    ? `Nothing was changed. Ask for this in ${res.askIn}.`
+    : "Nothing was changed. Ask for this in the project's Claude Code chat."));
 
 // Outline over whatever would be picked, with an optional label
 export function createHighlight(root) {

@@ -22,7 +22,8 @@ reference apps follow; keep it current.
   copies matching (first line `// Copied from carto-dev-editor (src/shared/<file>). `).
 - Every Claude request in `server/ai.js` checks its answer on the server, and
   instruction-taking ones carry the scope rule (any part out of scope: no
-  edits, and a pointer to the project's Claude Code chat).
+  edits, and a pointer to the mode that can do it, or the project's Claude
+  Code chat).
 - `npm test` before handing work back; add tests for server-side parsing,
   rewriting and checks.
 - Update the README (the mode's section, "What the app needs to do", Layout,

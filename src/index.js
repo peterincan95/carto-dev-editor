@@ -4,7 +4,8 @@
 //
 // Edits show live and collect in the session (session.js). The toolbar's Save
 // button (or Ctrl+S) writes them all to the source files at once. Undo/redo:
-// Ctrl+Z, Ctrl+Shift+Z. Reloading without saving drops them (the page warns).
+// Ctrl+Z, Ctrl+Shift+Z. Unsaved edits and undo survive a reload (Vite's too),
+// in sessionStorage; closing the tab drops them (the page warns).
 //
 // While a mode is on, <body data-dev-editor-mode="copy"> is set: the app
 // should ignore its own map clicks and hovers then. Hold Alt to use the app
@@ -28,6 +29,7 @@ import monoLatin from "./fonts/roboto-mono-latin.woff2?url";
 import monoLatinExt from "./fonts/roboto-mono-latin-ext.woff2?url";
 import { h, icon, createPopup, createHighlight, toast } from "./ui.js";
 import { createSession } from "./session.js";
+import { createConfigAccess } from "./config.js";
 import { copyMode } from "./modes/copy.js";
 import { styleMode } from "./modes/style.js";
 import { symbologyMode } from "./modes/symbology.js";
@@ -97,7 +99,7 @@ export function startEditor(options = {}) {
     document.addEventListener(type, raiseSoon, true);
   }
 
-  const session = createSession(() => refresh());
+  const session = createSession(() => refresh(), { store: `${STORE}session:${location.pathname}` });
   const inEditor = (e) => e.composedPath().includes(host);
   const ui = {
     root, host, session, options: opts, registry: editor, inEditor,
@@ -198,7 +200,7 @@ export function startEditor(options = {}) {
   });
 
   function setMode(id) {
-    ui.popup.cancel();
+    if (!ui.popup.cancel()) return;
     ui.highlight.hide();
     if (active) modes.get(active)?.impl.stop?.();
     active = id;
@@ -221,12 +223,12 @@ export function startEditor(options = {}) {
 
   // ---- undo, redo, save
   function undo() {
-    if (ui.popup.current()?.editing) ui.popup.cancel();
+    if (ui.popup.current()?.editing && !ui.popup.cancel()) return;
     const label = session.undo();
     if (label) ui.toast(`Undid ${label}`);
   }
   function redo() {
-    if (ui.popup.current()?.editing) ui.popup.cancel();
+    if (ui.popup.current()?.editing && !ui.popup.cancel()) return;
     const label = session.redo();
     if (label) ui.toast(`Redid ${label}`);
   }
@@ -267,12 +269,20 @@ export function startEditor(options = {}) {
             h("div", { class: "ed-row-main" }, fmt(p.value)))))
         : h("p", { class: "ed-note" }, "No unsaved edits."),
       applyLabel: "Save all",
+      cancelLabel: "Close",
+      // One undo step, so it needs no confirming
+      footer: list.length ? [h("button", { type: "button", class: "ed-btn", onclick: () => {
+        const n = session.discardAll();
+        if (n) ui.toast(`Discarded ${n} edit${n === 1 ? "" : "s"}`);
+        showChanges();
+      } }, "Discard all")] : [],
       onApply: list.length ? () => saveAll() : null,
     });
   }
 
   // ---- show / hide the whole editor
   function setHidden(v) {
+    if (v && !ui.popup.leave()) return;
     hidden = v;
     localStorage.setItem(`${STORE}hidden`, v ? "1" : "0");
     if (v) {
@@ -334,6 +344,25 @@ export function startEditor(options = {}) {
   });
 
   buildModes();
+
+  // Edits kept from before a reload: config values here, copy and CSS in their modes.
+  // The app may draw before it registers, so each registration is refreshed once.
+  const cfg = createConfigAccess(ui);
+  session.addApplier((edit) => (edit.kind === "value" && cfg.sources.some((s) => s.file === edit.file)
+    ? (v) => { cfg.set(edit.file, edit.path, v); cfg.refreshApp(); } : null));
+  const restored = session.restore();
+  if (restored) {
+    ui.toast(`Restored ${restored} unsaved edit${restored === 1 ? "" : "s"}`);
+    const left = new Set(["settings", "symbology"]);
+    const redraw = (key) => {
+      const fn = left.has(key) && editor.get(key)?.refresh;
+      if (!fn) return;
+      left.delete(key);
+      try { fn(); } catch (err) { console.error("[dev-editor] refresh failed", err); }
+    };
+    editor.onChange(redraw);
+    left.forEach(redraw);
+  }
   refresh();
   raise();
   try {

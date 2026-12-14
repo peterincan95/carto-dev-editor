@@ -562,7 +562,7 @@ const pointProps = {
 // A continuous ramp's fields in the editor
 const rampProps = (min, max, step) => ({
   colormap: { type: "colormap", label: "Colour ramp" },
-  scale: { type: "scale" },   // linear, log, sqrt or custom (a curve, in the curve key)
+  scale: { type: "scale" },   // linear, log, sqrt or custom
   rampMin: { type: "number", min, max, step, label: "Ramp start" },
   rampMax: { type: "number", min, max, step, label: "Ramp end" },
 });

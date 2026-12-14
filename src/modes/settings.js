@@ -43,7 +43,11 @@
 //   });
 //
 // Each finished change (slider released, colour picked) is one undo step.
-import { h, icon, request } from "../ui.js";
+//
+// Ask Claude (the sparkle in the header) takes an instruction about these
+// settings and suggests new values (src/settings-ai.js).
+import { h, icon, iconButton, request } from "../ui.js";
+import { createSettingsAsk } from "../settings-ai.js";
 import { used, readBy } from "../track.js";
 import { createConfigAccess, control, humanize, inferType, numberRange, parsePath, pathText } from "../config.js";
 import { reverseKeyOf, rampEdits, rampValueOf } from "../ramp-picker.js";
@@ -60,9 +64,11 @@ export const BASEMAPS = [
 
 export const isItemId = (v) => typeof v === "string" && /^[0-9a-f]{32}$/i.test(v);
 
-// "sun or virtual", "sunny, cloudy, rainy or foggy" -> the words, if the value is one of them
-function optionsInHint(hint, value) {
+// "sun or virtual", "sunny, cloudy, rainy or foggy" -> the words, if the value is one of them.
+// Text in brackets is a note, not an option: "linear or log (see ramp.js)".
+export function optionsInHint(hint, value) {
   if (typeof value !== "string" || !hint) return null;
+  hint = hint.replace(/\([^)]*\)|\[[^\]]*\]/g, " ").trim();
   const words = hint.split(/\s*,\s*(?:or\s+)?|\s+or\s+/).map((w) => w.trim());
   if (words.length < 2 || words.length > 10 || !words.every((w) => /^[\w-]+$/.test(w))) return null;
   return words.includes(value) ? words : null;
@@ -238,6 +244,13 @@ export const settingsMode = {
         ctl.el);
     }
 
+    // Ask Claude: every setting the page reads, shown or not
+    const asker = createSettingsAsk({
+      ui, cfg,
+      fields: async () => (await groups()).filter((g) => g.id !== IDLE).flatMap((g) => g.fields.map((f) => ({ ...f, group: g.title }))),
+      redraw: () => render(),
+    });
+
     // "Use current view": every value camera.get() returns, as one undo step
     function useView() {
       const cam = ui.registry.get("settings").camera;
@@ -333,9 +346,11 @@ export const settingsMode = {
       const shownCount = main ? all.filter((g) => g.id !== IDLE).reduce((n, g) => n + g.fields.filter((f) => isShown(f, main)).length, 0) : count;
       const refresh = ui.registry.get("settings")?.refresh || ui.registry.get("symbology")?.refresh;
       popup.update({
+        actions: [iconButton("sparkle", "Ask Claude", () => asker.toggle(), { "aria-pressed": String(asker.isOpen()) })],
         title: "Global settings",
         subtitle: `${shownCount < count ? `${shownCount} of ${count}` : count} setting${count === 1 ? "" : "s"} · ${cfg.sources.map((s) => s.file).join(", ")}`,
         body: [
+          asker.panel(),
           search,
           !q && !count && !camera ? h("p", { class: "ed-note" }, "This page reads no settings outside Symbology.") : null,
           camera,
@@ -351,11 +366,12 @@ export const settingsMode = {
       start() {
         popup = ui.popup.open({
           title: "Global settings", body: [], wide: true, sizeKey: "settings", at: { x: innerWidth - 540, y: 90 },
-          onCancel: () => { popup = null; ui.setMode(null); },
+          onCancel: () => { asker.close(); popup = null; ui.setMode(null); },
         });
         render();
       },
       stop() {
+        asker.close();
         if (popup && ui.popup.current() === popup) ui.popup.close();
         popup = null;
       },

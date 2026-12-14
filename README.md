@@ -36,7 +36,7 @@ export default defineConfig({
 });
 ```
 
-That's all Copy, Style and Global settings need. The AI features (Ask Claude in Style mode, Proofread in Copy mode) also need Claude Code installed and signed in on the machine (see [Claude in the editor](#claude-in-the-editor)). Symbology needs the app to describe its layers (below). The plugin injects the editor into every page the dev server serves. The editor can only write to the files listed here, plus the fonts folder and stylesheet when you install a Google Font.
+That's all Copy, Style and Global settings need. The AI features (Ask Claude in Style, Symbology and Global settings, Proofread in Copy mode) also need Claude Code installed and signed in on the machine (see [Claude in the editor](#claude-in-the-editor)). Symbology needs the app to describe its layers (below). The plugin injects the editor into every page the dev server serves. The editor can only write to the files listed here, plus the fonts folder and stylesheet when you install a Google Font.
 
 ### What the app needs to do
 
@@ -75,7 +75,11 @@ That's all Copy, Style and Global settings need. The AI features (Ask Claude in 
 | Esc | Close the popup, then turn the mode off |
 | Ctrl+Shift+E | Hide or show the whole editor |
 
-Drag the toolbar by its grip; it remembers where you put it. Drag a panel by its header to move it, or by any edge or corner to resize it: each kind of panel (Layers, Global settings, Performance...) remembers its size, and double-clicking an edge puts it back. The list button shows staged edits before you save. Reloading with unsaved edits asks first.
+Drag the toolbar by its grip; it remembers where you put it. Drag a panel by its header to move it, or by any edge or corner to resize it: each kind of panel (Layers, Global settings, Performance...) remembers its size, and double-clicking an edge puts it back. The list button shows staged edits before you save; **Discard all** there puts every value back to the one in the file, as one undo step (so undo brings them back).
+
+**Unsaved edits survive reloads.** Staged edits and the undo history are kept in the tab's sessionStorage, per page, so a reload keeps them: yours, or Vite's when a source file changes (Claude editing code, say). The editor shows them again on load and says how many it restored. Closing the tab drops them, and asks first.
+
+**Two kinds of panel.** Copy and Style popups hold their changes until you apply them: their footer reads **Discard** / **Apply**, and Apply is on only once something has changed. While one holds changes it won't close any other way (×, Esc, picking something else, switching mode): it says "Not applied" instead, so you choose. Symbology and Global settings panels apply each change as you make it, as an undo step, and only have **Close**.
 
 ### Copy mode
 
@@ -135,7 +139,7 @@ To update the ramps to the libraries' latest releases, run `npm run colormaps`: 
 
 **Class breaks.** Classes defined by ranges (canopy 0–25%, 25–50%, ...) get their ranges from the level above, as one list of breaks: a bar of the classes' colours with a handle on each break, and the breaks as number boxes. Moving a break moves the end of one class and the start of the next together, so the classes always meet and no value falls between them; each change is one undo step. The classes keep their own `min` and `max` in config (the app reads them as before) but no longer show them; a stored gap or overlap closes on the first edit.
 
-**Ask Claude.** On a level's panel, the sparkle opens Ask Claude, the same as in Style mode: write what should change (Ctrl+Enter sends). Claude gets that level and every level below it, with each property's type and range, and answers with new values. Each shows live on the map as a suggestion, with accept and reject (or Accept all / Reject all); accepting stages it as one undo step, and closing the panel rejects what's left. For symbols it may use the built-in shapes, the project's icons, and library icons whose names match words in the instruction; a library icon is copied into the project only when its suggestion is accepted.
+**Ask Claude.** On a level's panel, the sparkle opens Ask Claude, the same as in Style mode: write what should change (Ctrl+Enter sends). Claude gets that level and every level below it, with each property's type and range, and answers with new values. Each shows live on the map as a suggestion, with accept and reject (or Accept all / Reject all); accepting stages it as one undo step, and closing the panel rejects what's left. For symbols it may use the built-in shapes, the project's icons, and library icons whose names match words in the instruction; a library icon is copied into the project only when its suggestion is accepted. It can draw a continuous ramp's custom curve too (shown as a small drawing in the suggestion); accepting a curve switches the scale to custom.
 
 **Other layers (live only).** Layers on an ArcGIS view that no entry covers are read from their renderers (unique values with or without groups, class breaks, simple) and listed under their own heading, with colour, opacity, size and outline controls. There's no config behind them, so their edits apply live but aren't staged or saved, and the next app redraw replaces them. **Copy renderer JSON** keeps a result. Clicking one of their features opens its class.
 
@@ -148,6 +152,7 @@ Everything in the config modules that isn't a layer's symbology: basemap, lighti
 - **Controls come from the value, key and comment.** A hex string gets a colour picker. A number gets a slider whose range is guessed from its key, value and comment (opacity 0–1, azimuth 0–360°...). A key named `basemap` lists the common ArcGIS basemaps, plus **Item ID…** for any other basemap by its portal item ID (the app turns a 32-character ID into `new Basemap({ portalItem: { id } })`, as `samples/arcgis/src/basemap.js` does). An ISO date-time string gets a date and an hour-of-day slider (UTC), for sun position. A comment that lists words including the value (`// sun or virtual`) makes those words a select. Labels come from keys (`sunAzimuth` → "Sun azimuth"), hints from comments.
 - **Main settings first.** When the app lists its main settings (`main` in its `settings` registration: the values that change the look most), only those show. Each group's **+ N more** lists the rest; click one to keep it shown. × on a row (on hover) puts it away again. These choices are saved at once in `.dev-editor.json` at the project's root, so they hold across browsers; commit it with the project. Search still finds every value, and a found value that isn't shown has a + to keep it. A value with a staged edit stays shown. An app without `main` shows everything.
 - **Use current view** writes the camera the app reports into config, as one undo step.
+- **Ask Claude** (the sparkle in the header) works as in Symbology: Claude gets every setting this page reads, shown or not, with its type, range, options and comment, and suggests new values, live until you accept or reject them.
 - Objects Symbology covers are left out.
 
 The app refines or hides fields and offers the camera (format at the top of `src/modes/settings.js`):
@@ -174,7 +179,7 @@ The list button in its header copies a text summary.
 
 ### Claude in the editor
 
-Ask Claude (Style and Symbology modes) and Proofread run Claude Code headless on the dev server (`claude -p`), one process per request, in the project's folder with your own sign-in and settings, so your CLAUDE.md rules apply. Claude gets no tools: it only reads what the request holds and answers as JSON, which the editor turns into suggestions; nothing is written until you Save. A request can take a while; the status line counts the seconds, and the button turns into Cancel, which stops the process.
+Ask Claude (Style, Symbology and Global settings) and Proofread run Claude Code headless on the dev server (`claude -p`), one process per request, in the project's folder with your own sign-in and settings, so your CLAUDE.md rules apply. Claude gets no tools: it only reads what the request holds and answers as JSON, which the editor turns into suggestions; nothing is written until you Save. A request can take a while; the status line counts the seconds, and the button turns into Cancel, which stops the process.
 
 Setup, once per machine (PowerShell):
 
@@ -184,7 +189,7 @@ irm https://claude.ai/install.ps1 | iex
 
 Then run `claude` once in a new terminal to sign in (if PowerShell can't find it, the installer didn't add `~/.local/bin` to your PATH: run `& "$env:USERPROFILE\.local\bin\claude.exe"`). The dev server doesn't need a restart. The editor finds the native install in `~/.local/bin`; set `CARTO_DEV_EDITOR_CLAUDE` or the plugin's `claude.command` for another location. `claude: { model, effort }` picks the model and effort for these requests.
 
-What Claude is told for each request (the guidelines for these answers) is in `server/ai.js`. Its answers are checked there too: a rule it wasn't given, a body that would break out of its rule or a new rule outside the listed stylesheets is left out, and so is a symbology value for a level it wasn't given, a property that level doesn't list, or a value outside the property's type, range or options (a symbol is checked layer by layer, and may only use icons it was offered). The editor lists what was left out. If any part of an Ask Claude instruction is outside what that editor may change (code, markup, text, data, other layers), Claude makes no edits at all, not even the parts it could do, and says what's outside; the server drops any edits that come with that answer, and the editor points you to the project's Claude Code chat.
+What Claude is told for each request (the guidelines for these answers) is in `server/ai.js`. Its answers are checked there too: a rule it wasn't given, a body that would break out of its rule or a new rule outside the listed stylesheets is left out, and so is a symbology value for a level it wasn't given, a property that level doesn't list, a setting it wasn't given, or a value outside the property's type, range or options (a symbol is checked layer by layer, and may only use icons it was offered; a curve must run from 0 to 1 in order). The editor lists what was left out. If any part of an Ask Claude instruction is outside what that editor may change (code, markup, text, data, other layers), Claude makes no edits at all, not even the parts it could do, and says what's outside; the server drops any edits that come with that answer, and the editor points you to where it can be done: another part of the editor (Copy, Style, Symbology or Global settings) when one can do all of it, otherwise the project's Claude Code chat.
 
 ### Saving safely
 
@@ -203,7 +208,7 @@ server/claude.js     runs Claude Code headless for them
 skill/carto-dev-editor/  the Claude Code skill: set up, wire features, audit, grow the editor
 CLAUDE.md            rules for working on the editor itself
 src/index.js         startEditor(), the registry, the toolbar and shortcuts
-src/session.js       staged edits, undo/redo, save
+src/session.js       staged edits, undo/redo, save, discard; kept across reloads
 src/ui.js            popup, highlight, toasts, icons
 src/styles.css       the editor's look (inside a shadow root, so it and the app can't restyle each other)
 src/fonts/           Roboto Mono, the editor's typeface (bundled, Apache 2.0)
@@ -219,6 +224,7 @@ src/breaks.js        class breaks: read, move, check, and the breaks field
 src/shared/symbol.js layered symbols: shapes, SVG paths to CIM rings, toCIM and toSVG; apps copy this file
 src/symbol-editor.js the symbol editor window
 src/symbology-ai.js  Ask Claude in Symbology mode: the request, live suggestions, accept and reject
+src/settings-ai.js   Ask Claude in Global settings: the same, for settings
 src/icon-picker.js   the icon picker (shapes, libraries, uploads)
 src/svg-upload.js    an uploaded SVG as one path
 src/shared/ramp.js   colour ramps: colours, positions on a scale (custom curves too), stops, gradients; apps copy this file

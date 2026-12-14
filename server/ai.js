@@ -9,6 +9,9 @@
 //                 each property's type and range. Claude returns new values;
 //                 the editor shows them as suggestions to accept or reject,
 //                 each live on the map until then.
+//   ai-settings   Global settings' prompt: an instruction and every setting
+//                 on the page, each with its type and range. Claude returns new
+//                 values, shown as suggestions like Symbology's.
 //   ai-proofread  Copy mode's Proofread: the strings in the popup. Claude
 //                 returns each one corrected (spelling, grammar, sentence
 //                 structure) plus notes on factual problems, which it doesn't
@@ -22,11 +25,22 @@ import { RAMP_SCALES } from "../src/shared/ramp.js";
 import { SHAPES } from "../src/shared/symbol.js";
 import { checkBreaks } from "../src/breaks.js";
 
-// Both Ask Claude requests: an instruction outside what the editor may change
+// Every Ask Claude request: an instruction outside what the editor may change
 // gets no edits at all (not even the parts it could do), and outOfScope says
-// what's outside; the editor shows it and points to the project's chat.
-const scopeRule = (what) => `
-Scope: you may only change ${what}. Before answering, check whether every part of the instruction can be done that way. If any part can't (it needs changes to code, markup, data, text, files, other layers or parts of the app, or anything else you weren't given), make no changes at all, not even the parts you could do: return empty change lists, put a short plain phrase naming what's outside your scope in outOfScope (for example "adding a new layer" or "changing the button's text"), and use summary for one sentence on what the request needs (the editor already says nothing was changed and where to ask). Otherwise outOfScope is "".`;
+// what's outside. askIn names the part of the editor that can do it, or
+// "chat" (the project's Claude Code chat); the editor shows where to ask.
+export const ASK_IN = ["Copy", "Style", "Symbology", "Global settings", "chat"];
+const EDITOR_PARTS = `The editor has these parts, each with its own Ask Claude or fields:
+- Copy: the app's text (labels, headings, descriptions, notices).
+- Style: the CSS of the page's elements (panels, legend, buttons, fonts, spacing).
+- Symbology: each data layer's look on the map (colours, symbols, colour ramps and their scale, classes and class breaks, opacity, outlines).
+- Global settings: the app's other config values (basemap, lighting, fog, camera, timing and the like).
+Anything else (code, data, markup, new layers or features) is for the project's Claude Code chat.`;
+const scopeRule = (what, mode) => `
+Scope: you may only change ${what}. Before answering, check whether every part of the instruction can be done that way. If any part can't (it needs changes to code, markup, data, text, files, other layers or parts of the app, or anything else you weren't given), make no changes at all, not even the parts you could do: return empty change lists, put a short plain phrase naming what's outside your scope in outOfScope (for example "adding a new layer" or "changing the button's text"), use summary for one sentence on what the request needs (the editor already says nothing was changed and where to ask), and set askIn to where the whole request can be done. Otherwise outOfScope is "" and askIn is "chat".
+${EDITOR_PARTS}
+You are working in ${mode}. askIn is one of: ${ASK_IN.filter((m) => m !== mode).map((m) => `"${m}"`).join(", ")}; "chat" when no single part can do all of it.`;
+const askInProp = { type: "string", enum: ASK_IN };
 
 const STYLE_SYSTEM = `You are helping a developer restyle a web page from an in-browser CSS editor. They picked one element and wrote an instruction about it. You get the element, the instruction, and the stylesheet rules that apply to it (each with an id, its selector, its file and its body as written in the source, comments included), plus rules that define the custom properties those rules use.
 
@@ -37,7 +51,7 @@ How to answer:
 - When no given rule is the right place (the change should only affect this element, or a state like :hover that has no rule yet), add a rule in newRules with a selector that targets the element precisely, in one of the listed files.
 - Write plain, valid CSS that browsers support today. No !important unless nothing else works. Bodies hold declarations only: no selectors or braces, except nested rules already in a body.
 - summary: one or two plain sentences on what you changed and why, for the developer.
-${scopeRule("CSS: the rule bodies given, and new rules in the listed stylesheets")}`;
+${scopeRule("CSS: the rule bodies given, and new rules in the listed stylesheets", "Style")}`;
 
 const SYMBOLOGY_SYSTEM = `You are helping a developer restyle a map's symbology from an in-browser editor. Its look lives in a config file as a hierarchy: a layer, its groups, their classes. A level without its own value for a property inherits the level above's. The developer picked one level and wrote an instruction about it. You get the instruction, the layer (what it draws: points, lines or polygons), the properties it has (type, range, options) and the levels you may change: the picked one and every level below it, each with an id, the properties it lists, its own values and the values it ends up with.
 
@@ -50,9 +64,19 @@ How to answer:
   Point layers are markers: { "icon": "shape/circle", "size": 12, "offsetX": 0, "offsetY": 0, "rotation": 0, "fill": "#hex", "fillOpacity": 1, "stroke": "#hex", "strokeWidth": 1, "strokeOpacity": 1, "classColor": "fill" }. icon is a built-in shape (shape/<name>), an icon in the project, or a library icon from the list given; use only ids listed.
   Line and polygon layers: { "type": "stroke", "color": "#hex", "width": 1, "opacity": 1, "dash": [6, 3], "cap": "round" } and, for polygons, { "type": "fill", "color": "#hex", "opacity": 1 } or a hatch { "type": "fill", "color": "#hex", "hatch": { "angle": 45, "spacing": 6, "width": 1 } }.
   Class breaks (type breaks) set the ranges of a level's classes, as one ascending list with one more value than the level has classes (counts gives how many): class i runs from breaks[i] to breaks[i+1], so neighbouring classes always meet. Change ranges only through it.
+  A custom curve (type curve) is the scale of a continuous ramp drawn by hand: [[x, y], ...], x the place in the value range (0 at the ramp's start value, 1 at its end), y the place on the colour ramp (0 to 1). Points go in ascending x, from x 0 to x 1, at most 32; the curve passes smoothly through them without overshooting. It applies only to a custom scale: setting a curve also switches the scale to custom, so don't set the scale too.
   classColor marks the one part that takes each class's colour ("fill", "stroke" or "both" on a marker, true on a stroke or fill), so classes need only their colour. A level's size scales the whole symbol so its largest marker is that size.
 - summary: one or two plain sentences on what you changed and why, for the developer.
-${scopeRule("the listed properties of the levels given (the picked level and the levels below it)")}`;
+${scopeRule("the listed properties of the levels given (the picked level and the levels below it)", "Symbology")}`;
+
+const SETTINGS_SYSTEM = `You are helping a developer tune a web map app's settings from an in-browser editor. They live in a config file. You get the instruction and the settings this page uses: each with an id, its group, its label, its type, its range or options, its comment and its value.
+
+How to answer:
+- Do what the instruction asks, and nothing else. Leave every value you weren't asked to change.
+- Return each change as { id, value }: a setting's id and its new value as JSON text ("#3a7bd5", 0.6, true, "topo-vector"). Leave out values you don't change.
+- Keep values in the setting's range and options. Colours are 6-digit hex. Colour ramps must be one of the ramp ids given. Date-times keep the form they have.
+- summary: one or two plain sentences on what you changed and why, for the developer.
+${scopeRule("the values of the settings given", "Global settings")}`;
 
 const PROOFREAD_SYSTEM = `You are proofreading the copy of a web app (its interface text) from an in-browser editor. You get one or more strings, each with an id.
 
@@ -66,10 +90,11 @@ How to answer:
 const STYLE_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["summary", "outOfScope", "rules", "newRules"],
+  required: ["summary", "outOfScope", "askIn", "rules", "newRules"],
   properties: {
     summary: { type: "string" },
     outOfScope: { type: "string" },
+    askIn: askInProp,
     rules: {
       type: "array",
       items: { type: "object", additionalProperties: false, required: ["id", "body"], properties: { id: { type: "string" }, body: { type: "string" } } },
@@ -87,15 +112,34 @@ const STYLE_SCHEMA = {
 const SYMBOLOGY_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["summary", "outOfScope", "changes"],
+  required: ["summary", "outOfScope", "askIn", "changes"],
   properties: {
     summary: { type: "string" },
     outOfScope: { type: "string" },
+    askIn: askInProp,
     changes: {
       type: "array",
       items: {
         type: "object", additionalProperties: false, required: ["level", "prop", "value"],
         properties: { level: { type: "string" }, prop: { type: "string" }, value: { type: "string" } },
+      },
+    },
+  },
+};
+
+const SETTINGS_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["summary", "outOfScope", "askIn", "changes"],
+  properties: {
+    summary: { type: "string" },
+    outOfScope: { type: "string" },
+    askIn: askInProp,
+    changes: {
+      type: "array",
+      items: {
+        type: "object", additionalProperties: false, required: ["id", "value"],
+        properties: { id: { type: "string" }, value: { type: "string" } },
       },
     },
   },
@@ -184,6 +228,32 @@ export function symbologyPrompt({ instruction, layer = {}, props = {}, levels = 
   ].filter(Boolean).join("\n\n");
 }
 
+export function settingsPrompt({ instruction, settings = [] }) {
+  return [
+    block("instruction", instruction),
+    block("settings", settings.map((s) => [
+      `id: ${s.id}`,
+      `setting: ${s.label}${s.group ? ` (in ${s.group})` : ""}`,
+      `type: ${s.type}${s.min != null ? `, min ${s.min}` : ""}${s.max != null ? `, max ${s.max}` : ""}${s.step != null ? `, step ${s.step}` : ""}${s.unit ? `, ${s.unit}` : ""}${s.options ? `, one of ${s.options.join(" | ")}` : ""}`,
+      s.hint ? `comment: ${s.hint}` : "",
+      `value: ${fmt(s.value)}`,
+    ].filter(Boolean).join("\n")).join("\n\n---\n\n")),
+    settings.some((s) => s.type === "colormap") ? block("colour ramps", RAMP_IDS.join(", ")) : "",
+  ].filter(Boolean).join("\n\n");
+}
+
+// A custom curve: [[x, y], ...] in 0–1, x ascending, 2 to 32 points
+function checkCurve(v) {
+  if (!Array.isArray(v) || v.length < 2 || v.length > 32) return "isn't a list of 2 to 32 points";
+  let last = -Infinity;
+  for (const p of v) {
+    if (!Array.isArray(p) || p.length !== 2 || !p.every((n) => typeof n === "number" && n >= 0 && n <= 1)) return "has a point that isn't [x, y] in 0–1";
+    if (p[0] <= last) return "has points out of order";
+    last = p[0];
+  }
+  return null;
+}
+
 // A value Claude gave, checked against its property: { value } or { error }
 export function checkValue(def = {}, v, { known = () => false, count } = {}) {
   const t = def.type;
@@ -200,6 +270,9 @@ export function checkValue(def = {}, v, { known = () => false, count } = {}) {
   if (t === "scale") return (def.options ?? RAMP_SCALES).includes(v) ? { value: v } : { error: "isn't a scale" };
   if (t === "colormap") return RAMP_IDS.includes(v) ? { value: v } : { error: "isn't a known colour ramp" };
   if (t === "symbol") return checkSymbol(v, known);
+  if (t === "curve") { const err = checkCurve(v); return err ? { error: err } : { value: v }; }
+  if (t === "basemap") return typeof v === "string" && v.trim() ? { value: v.trim() } : { error: "isn't a basemap" };
+  if (t === "datetime") return typeof v === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(v) && !Number.isNaN(Date.parse(v)) ? { value: v } : { error: "isn't a date-time" };
   if (t === "breaks") {
     if (count == null) return { error: "is for a level without classes" };
     const err = checkBreaks(v, count, def);
@@ -250,9 +323,11 @@ const STOP = new Set("the and for with from into make use give each class classe
 const wordsOf = (t) => [...new Set(String(t).toLowerCase().match(/[a-z]{3,}/g) ?? [])].filter((w) => !STOP.has(w)).map((w) => w.replace(/(ies)$/, "y").replace(/(?<!s)s$/, ""));
 
 // Claude said part of the instruction is outside what it may change: no edits
-function outOfScope(data, cost, ms, empty) {
+function outOfScope(data, cost, ms, empty, mode) {
   const what = String(data.outOfScope ?? "").trim();
-  return what ? { summary: String(data.summary ?? ""), outOfScope: what, ...empty, cost, ms } : null;
+  if (!what) return null;
+  const askIn = ASK_IN.includes(data.askIn) && data.askIn !== mode ? data.askIn : "chat";
+  return { summary: String(data.summary ?? ""), outOfScope: what, askIn, ...empty, cost, ms };
 }
 
 export function createAi({ claude, css = [], root, icons = null }) {
@@ -268,7 +343,7 @@ export function createAi({ claude, css = [], root, icons = null }) {
         system: STYLE_SYSTEM, schema: STYLE_SCHEMA, signal,
         prompt: stylePrompt({ ...body, instruction, rules, files: css }),
       });
-      const scope = outOfScope(data, cost, ms, { rules: [], newRules: [] });
+      const scope = outOfScope(data, cost, ms, { rules: [], newRules: [] }, "Style");
       if (scope) return scope;
       const ids = new Set(rules.map((r) => r.id));
       const skipped = [];
@@ -314,7 +389,7 @@ export function createAi({ claude, css = [], root, icons = null }) {
         system: SYMBOLOGY_SYSTEM, schema: SYMBOLOGY_SCHEMA, signal,
         prompt: symbologyPrompt({ ...body, instruction, props, levels, icons: [...offer.values()] }),
       });
-      const scope = outOfScope(data, cost, ms, { changes: [], icons: [] });
+      const scope = outOfScope(data, cost, ms, { changes: [], icons: [] }, "Symbology");
       if (scope) return scope;
       const byId = new Map(levels.map((l) => [l.id, l]));
       const skipped = [];
@@ -338,6 +413,36 @@ export function createAi({ claude, css = [], root, icons = null }) {
         out.changes.push({ level: c.level, prop: c.prop, value: checked.value === undefined ? null : checked.value });
       }
       out.icons = [...install.values()];
+      if (skipped.length) out.skipped = skipped;
+      return out;
+    },
+
+    async "ai-settings"(body, { signal } = {}) {
+      const instruction = String(body.instruction ?? "").trim();
+      if (!instruction) throw new Error("Write what you'd like changed first.");
+      const settings = (Array.isArray(body.settings) ? body.settings : []).filter((x) => x && typeof x.id === "string");
+      const { data, cost, ms } = await claude.run({
+        system: SETTINGS_SYSTEM, schema: SETTINGS_SCHEMA, signal,
+        prompt: settingsPrompt({ instruction, settings }),
+      });
+      const scope = outOfScope(data, cost, ms, { changes: [] }, "Global settings");
+      if (scope) return scope;
+      const byId = new Map(settings.map((x) => [x.id, x]));
+      const skipped = [];
+      const out = { summary: String(data.summary ?? ""), changes: [], cost, ms };
+      const seen = new Set();
+      for (const c of data.changes ?? []) {
+        const st = byId.get(c.id);
+        if (!st) { skipped.push(`a setting that wasn't given (${c.id})`); continue; }
+        if (seen.has(c.id)) continue;
+        seen.add(c.id);
+        let v;
+        try { v = JSON.parse(c.value); } catch { v = c.value; }
+        if (v === null) { skipped.push(`${st.label}: settings can't be removed`); continue; }
+        const checked = checkValue(st, v);
+        if (checked.error) { skipped.push(`${st.label}: the value ${checked.error}`); continue; }
+        out.changes.push({ id: c.id, value: checked.value });
+      }
       if (skipped.length) out.skipped = skipped;
       return out;
     },

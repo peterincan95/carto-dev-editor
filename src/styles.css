@@ -208,6 +208,10 @@
 .ed-popup-footer { display: flex; align-items: center; gap: 6px; padding: 8px 10px; border-top: 1px solid var(--ed-border); }
 .ed-status { flex: 1; min-width: 0; font-size: 11px; color: var(--ed-muted); }
 .ed-status[data-kind="error"] { color: var(--ed-error); }
+.ed-status[data-kind="warn"] { color: var(--ed-warn, #e0b04a); }
+.ed-popup-shake { animation: ed-shake 0.3s; }
+@keyframes ed-shake { 25% { translate: -4px 0; } 75% { translate: 4px 0; } }
+@media (prefers-reduced-motion: reduce) { .ed-popup-shake { animation: none; } }
 
 .ed-btn {
   padding: 5px 12px;
