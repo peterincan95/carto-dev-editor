@@ -479,7 +479,6 @@ export const symbologyMode = {
         popup = null;
       },
       refresh: render,
-      hintActions: () => [h("button", { type: "button", class: "ed-hint-action", onclick: () => show(null) }, icon("layers", 12), " Layers")],
     };
   },
 };

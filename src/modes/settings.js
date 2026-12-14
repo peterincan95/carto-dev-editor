@@ -20,7 +20,7 @@
 //   hex string            colour picker
 //   number                slider, range guessed from key, value and comment (opacity 0–1, azimuth 0–360°...)
 //   boolean               checkbox
-//   key "basemap"         the common ArcGIS basemaps (any other value stays selectable)
+//   key "basemap"         the common ArcGIS basemaps, or a basemap's portal item ID (32 hex characters)
 //   ISO date-time string  date, and hour of day (UTC)
 //   colour ramp id        the ramp picker ("scm/batlow"); a reverseColormap key beside colormap is its reverse button
 //   comment listing words that include the value ("sun or virtual") -> those words as a select
@@ -58,6 +58,8 @@ export const BASEMAPS = [
   "navigation", "satellite", "hybrid", "oceans", "terrain", "osm",
 ];
 
+export const isItemId = (v) => typeof v === "string" && /^[0-9a-f]{32}$/i.test(v);
+
 // "sun or virtual", "sunny, cloudy, rainy or foggy" -> the words, if the value is one of them
 function optionsInHint(hint, value) {
   if (typeof value !== "string" || !hint) return null;
@@ -76,7 +78,7 @@ function fieldDef(key, value, hint, override = {}) {
     else type = inferType(key, value);
   }
   if (!type) return null;   // arrays, functions: not settings here
-  if (type === "basemap") return { ...override, type: "select", options: BASEMAPS.includes(value) ? BASEMAPS : [value, ...BASEMAPS] };
+  if (type === "basemap") return { ...override, type: "basemap", options: BASEMAPS.includes(value) || isItemId(value) ? BASEMAPS : [value, ...BASEMAPS] };
   if (type === "number") return { ...numberRange(key, value, hint), ...override, type };
   return { ...override, type };
 }

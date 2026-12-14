@@ -466,10 +466,10 @@ export const styleMode = {
         }
         askInput = h("textarea", {
           class: "ed-textarea ed-ai-input", rows: 3, spellcheck: true,
-          placeholder: "What should change? e.g. a soft shadow, and more room around the text", "aria-label": "Instruction for Claude",
+          placeholder: "What should change?", "aria-label": "Instruction for Claude",
         });
         const send = h("button", { type: "button", class: "ed-btn ed-btn-primary" }, "Ask Claude");
-        const row = h("div", { class: "ed-ai-row" }, send, h("span", { class: "ed-note" }, "Ctrl+Enter sends. Claude may change these rules, the variables they use, or add rules."));
+        const row = h("div", { class: "ed-ai-row" }, send, h("span", { class: "ed-note" }, "Ctrl+Enter sends."));
         askPanel = h("section", { class: "ed-ai" }, h("div", { class: "ed-ai-head" }, icon("sparkle", 14), "Ask Claude"), askInput, row, result, reviewBar);
         crumbs.before(askPanel);
         askInput.addEventListener("keydown", (e) => {

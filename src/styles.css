@@ -828,3 +828,7 @@ select.ed-input { padding: 4px 6px; }
 }
 .ed-more-item:hover, .ed-more-item:focus-visible { background: var(--ed-hover); }
 .ed-more-item .ed-note { font-size: 11px; }
+.ed-control-stack .ed-input { flex: 1 1 0; min-width: 0; }
+.ed-item-id { font-family: var(--ed-mono, monospace); font-size: 11px; }
+.ed-item-id[hidden] { display: none; }
+.ed-item-id:invalid { border-color: var(--ed-del, #e5534b); }

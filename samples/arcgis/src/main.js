@@ -10,6 +10,7 @@ import Graphic from "@arcgis/core/Graphic.js";
 import { STRINGS } from "./strings.js";
 import { setRich } from "./rich.js";
 import { CONFIG } from "./config.js";
+import { basemapOf, showsBasemap } from "./basemap.js";
 import { makePoints, makeZones, makeParcels, makeElevation } from "./data.js";
 import { pointClasses, pointRenderer, zoneClasses, zoneRenderer, parcelRenderer, paintElevation, rampLegend, editorLayers } from "./symbology.js";
 
@@ -75,7 +76,7 @@ function rampLegendIn(id, cfg, format) {
 // ---------------------------------------------------------------- map
 
 const mapEl = document.getElementById("map");
-mapEl.basemap = CONFIG.basemap;
+mapEl.basemap = basemapOf(CONFIG.basemap);
 mapEl.center = CONFIG.center;
 mapEl.zoom = CONFIG.zoom;
 
@@ -149,7 +150,7 @@ export function refreshSymbology() {
 }
 
 function refreshScene() {
-  if (mapEl.map.basemap?.id !== CONFIG.basemap) mapEl.basemap = CONFIG.basemap;
+  if (!showsBasemap(mapEl.map.basemap, CONFIG.basemap)) mapEl.basemap = basemapOf(CONFIG.basemap);
 }
 
 // The dev editor (dev server only: none of this reaches a build)

@@ -204,6 +204,38 @@ export function control(def, value, { onInput = () => {}, onChange = () => {} } 
     return { el: h("div", { class: "ed-control" }, sel), set(v) { sel.value = String(v); }, setDisabled(d) { sel.disabled = d; } };
   }
 
+  if (type === "basemap") {
+    // A named basemap, or "Item ID": a basemap's portal item ID, typed in
+    const ITEM = "\u0000item";
+    const isItem = (v) => typeof v === "string" && /^[0-9a-f]{32}$/i.test(v);
+    const sel = h("select", { class: "ed-input", "aria-label": "Basemap" },
+      (def.options ?? []).map((o) => h("option", { value: o }, o)), h("option", { value: ITEM }, "Item ID…"));
+    const id = h("input", { type: "text", class: "ed-input ed-item-id", spellcheck: false, placeholder: "Portal item ID", "aria-label": "Basemap item ID", maxlength: 32 });
+    const set = (v) => {
+      const item = isItem(v);
+      sel.value = item ? ITEM : String(v);
+      id.value = item ? v : "";
+      id.hidden = !item;
+    };
+    set(value);
+    sel.addEventListener("change", () => {
+      if (sel.value !== ITEM) { id.hidden = true; fire(sel.value, true); return; }
+      id.hidden = false;
+      id.focus();
+    });
+    id.addEventListener("change", () => {
+      const v = id.value.trim();
+      id.setCustomValidity(isItem(v) ? "" : "32 letters and digits (0–9, a–f)");
+      if (isItem(v)) fire(v, true); else id.reportValidity();
+    });
+    id.addEventListener("keydown", (e) => { if (e.key === "Enter") id.dispatchEvent(new Event("change")); });
+    return {
+      el: h("div", { class: "ed-control ed-control-stack" }, sel, id),
+      set,
+      setDisabled(d) { sel.disabled = d; id.disabled = d; },
+    };
+  }
+
   if (type === "datetime") {
     // An ISO date-time string: a date, and the hour of day (UTC) on a slider
     const parse = (v) => { const d = new Date(v ?? Date.now()); return Number.isNaN(+d) ? new Date() : d; };

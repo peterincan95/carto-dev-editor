@@ -6,6 +6,7 @@ import Graphic from "@arcgis/core/Graphic.js";
 import { STRINGS } from "./strings.js";
 import { setRich } from "./rich.js";
 import { CONFIG } from "./config.js";
+import { basemapOf, showsBasemap } from "./basemap.js";
 import { makePoints } from "./data.js";
 import { pointClasses, pointRenderer, editorLayers } from "./symbology.js";
 
@@ -43,7 +44,7 @@ function renderLegend() {
 
 const sceneEl = document.getElementById("map");
 const S = CONFIG.scene;
-sceneEl.basemap = S.basemap;
+sceneEl.basemap = basemapOf(S.basemap);
 sceneEl.camera = { position: { longitude: S.camera.position[0], latitude: S.camera.position[1], z: S.camera.position[2] }, heading: S.camera.heading, tilt: S.camera.tilt };
 
 const pointsLayer = new FeatureLayer({
@@ -80,7 +81,7 @@ function refreshSymbology() {
 }
 
 function refreshScene() {
-  if (sceneEl.map.basemap?.id !== S.basemap) sceneEl.basemap = S.basemap;
+  if (!showsBasemap(sceneEl.map.basemap, S.basemap)) sceneEl.basemap = basemapOf(S.basemap);
   pointsLayer.elevationInfo = { mode: "relative-to-ground", offset: S.pointHeight };
   applyEnvironment();
 }
