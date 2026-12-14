@@ -41,3 +41,15 @@ test("text diff: tags are single tokens", () => {
   assert.deepEqual(parts.filter((p) => "id" in p).map((c) => [c.del, c.ins]), [["Recieve", "Receive"]]);
   assert.equal(diffText("same", "same").length, 1);
 });
+
+import { setValue } from "../server/js-source.js";
+test("setValue: a long object is written over several lines at the key's indent", () => {
+  const src = "export const CONFIG = {\n  points: {\n    size: 8,\n  },\n};\n";
+  const symbol = { layers: [{ icon: "pinhead/house", size: 9, fill: "#ffffff" }, { icon: "shape/circle", size: 18, fill: "#2f6fb0", stroke: "#ffffff", strokeWidth: 1, classColor: "fill" }] };
+  const out = setValue(src, ["CONFIG", "points", "symbol"], symbol);
+  assert.match(out, /\n    symbol: \{\n      layers: \[\n        \{ icon: "pinhead\/house", size: 9, fill: "#ffffff" \},\n        \{ icon: "shape\/circle"/);
+  const again = setValue(out, ["CONFIG", "points", "symbol"], { layers: [] });
+  assert.match(again, /\n    symbol: \{ layers: \[\] \},\n/);
+  const m = {}; new Function("m", again.replace("export const CONFIG", "m.CONFIG"))(m);
+  assert.deepEqual(m.CONFIG.points.symbol, { layers: [] });
+});

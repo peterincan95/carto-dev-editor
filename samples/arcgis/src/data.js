@@ -80,3 +80,22 @@ export function makeElevation([lon, lat], cols = 240, rows = 170) {
   }
   return { cols, rows, extent, values };
 }
+
+/** Districts: irregular polygons around the centre, each with a kind */
+export function makeDistricts([lon, lat], kinds, count = 10) {
+  const rand = random(31);
+  return Array.from({ length: count }, (_, i) => {
+    const a0 = rand() * Math.PI * 2, d = 0.06 + rand() * 0.22;
+    const cx = lon + Math.cos(a0) * d * 1.4, cy = lat + Math.sin(a0) * d;
+    const r = 0.025 + rand() * 0.03, n = 16;
+    const ring = Array.from({ length: n }, (_, k) => {
+      const a = -(k / n) * Math.PI * 2, rr = r * (0.7 + rand() * 0.45);   // clockwise: an outer ring
+      return [cx + Math.cos(a) * rr * 1.4, cy + Math.sin(a) * rr];
+    });
+    ring.push(ring[0]);
+    return {
+      geometry: { type: "polygon", rings: [ring], spatialReference: { wkid: 4326 } },
+      attributes: { oid: i + 1, kind: kinds[i % kinds.length] },
+    };
+  });
+}

@@ -11,8 +11,8 @@ import { STRINGS } from "./strings.js";
 import { setRich } from "./rich.js";
 import { CONFIG } from "./config.js";
 import { basemapOf, showsBasemap } from "./basemap.js";
-import { makePoints, makeZones, makeParcels, makeElevation } from "./data.js";
-import { pointClasses, pointRenderer, zoneClasses, zoneRenderer, parcelRenderer, paintElevation, rampLegend, editorLayers } from "./symbology.js";
+import { makePoints, makeZones, makeParcels, makeElevation, makeDistricts } from "./data.js";
+import { symbolSvg, pointClasses, pointRenderer, zoneClasses, zoneRenderer, parcelRenderer, paintElevation, rampLegend, editorLayers, districtClasses, districtRenderer } from "./symbology.js";
 
 // ---------------------------------------------------------------- copy
 
@@ -40,8 +40,10 @@ function renderLegend() {
     li.querySelector(".legend-group").textContent = STRINGS.legend.groups[g.id];
     li.querySelector("ul").append(...g.classes.map((c) => {
       const item = document.createElement("li");
-      item.innerHTML = `<span class="swatch swatch-point"></span><span></span>`;
-      item.firstChild.style.background = classes.find((k) => k.cls === c).color;
+      const k = classes.find((x) => x.cls === c);
+      const svg = symbolSvg(k);
+      item.innerHTML = svg ? `<span class="swatch swatch-symbol">${svg}</span><span></span>` : `<span class="swatch swatch-point"></span><span></span>`;
+      if (!svg) item.firstChild.style.background = k.color;
       item.lastChild.textContent = STRINGS.legend.classes[c.id];
       return item;
     }));
@@ -52,6 +54,14 @@ function renderLegend() {
     const item = document.createElement("li");
     item.innerHTML = `<span class="swatch"></span><span></span>`;
     item.firstChild.style.background = k.color;
+    item.lastChild.textContent = k.label;
+    return item;
+  }));
+  document.getElementById("legend-districts").replaceChildren(...districtClasses().map((k) => {
+    const item = document.createElement("li");
+    const svg = symbolSvg(k, "polygon");
+    item.innerHTML = svg ? `<span class="swatch swatch-symbol">${svg}</span><span></span>` : `<span class="swatch swatch-polygon"></span><span></span>`;
+    if (!svg) { item.firstChild.style.background = k.color; item.firstChild.style.borderColor = k.outlineColor; }
     item.lastChild.textContent = k.label;
     return item;
   }));
@@ -92,6 +102,16 @@ const zonesLayer = new FeatureLayer({
   renderer: zoneRenderer(),
 });
 
+const districtsLayer = new FeatureLayer({
+  title: "Districts",
+  source: makeDistricts(CONFIG.center, CONFIG.districts.classes.map((c) => c.id)).map((d) => new Graphic(d)),
+  objectIdField: "oid",
+  geometryType: "polygon",
+  spatialReference: { wkid: 4326 },
+  fields: fields([{ name: "kind", type: "string" }]),
+  renderer: districtRenderer(),
+});
+
 const parcelsLayer = new FeatureLayer({
   title: "Parcels",
   source: makeParcels(CONFIG.center).map((p) => new Graphic(p)),
@@ -123,13 +143,13 @@ const pointsLayer = new FeatureLayer({
 });
 
 await mapEl.viewOnReady();
-mapEl.map.addMany([elevationLayer, zonesLayer, parcelsLayer, pointsLayer]);
+mapEl.map.addMany([elevationLayer, zonesLayer, districtsLayer, parcelsLayer, pointsLayer]);
 renderLegend();
 
 document.getElementById("reset").addEventListener("click", () => {
   mapEl.view.goTo({ center: CONFIG.center, zoom: CONFIG.zoom });
 });
-for (const [id, layer] of [["zones", zonesLayer], ["parcels", parcelsLayer], ["elevation", elevationLayer]]) {
+for (const [id, layer] of [["zones", zonesLayer], ["districts", districtsLayer], ["parcels", parcelsLayer], ["elevation", elevationLayer]]) {
   const box = document.getElementById(id);
   layer.visible = box.checked;
   box.addEventListener("change", () => { layer.visible = box.checked; });
@@ -139,6 +159,7 @@ for (const [id, layer] of [["zones", zonesLayer], ["parcels", parcelsLayer], ["e
 export function refreshSymbology() {
   pointsLayer.renderer = pointRenderer();
   zonesLayer.renderer = zoneRenderer();
+  districtsLayer.renderer = districtRenderer();
   parcelsLayer.renderer = parcelRenderer();
   // Swap in a new element: the new one first, so the map never shows a gap
   const next = elevationElement();
@@ -156,7 +177,7 @@ function refreshScene() {
 // The dev editor (dev server only: none of this reaches a build)
 if (import.meta.env.DEV) {
   import("carto-dev-editor").then(({ editor }) => {
-    editor.register("symbology", { refresh: refreshSymbology, view: mapEl.view, layers: editorLayers(pointsLayer, zonesLayer, parcelsLayer, elevationLayer) });
+    editor.register("symbology", { refresh: refreshSymbology, view: mapEl.view, layers: editorLayers(pointsLayer, zonesLayer, parcelsLayer, elevationLayer, districtsLayer) });
     editor.register("performance", {
       stats: () => ({
         "Map updating": mapEl.view.updating ? "yes" : "no",

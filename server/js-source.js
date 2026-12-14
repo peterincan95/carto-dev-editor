@@ -230,15 +230,27 @@ export const pathText = (path) => path.map((p, i) => (i === 0 ? p : typeof p ===
 
 // ---------------------------------------------------------------- writing
 
-/** A value as JS source, matching `like` (the literal it replaces) where it can. */
-export function serialize(value, like = "") {
+/**
+ * A value as JS source, matching `like` (the literal it replaces) where it can.
+ * With indent (the line's), an object or array too long for one line is
+ * spread over several, one entry a line.
+ */
+export function serialize(value, like = "", indent = null) {
   if (typeof value === "string") return quoteLike(value, like);
   if (typeof value === "number") return String(Math.round(value * 1e6) / 1e6);
   if (value === null || value === undefined) return "null";
   if (typeof value === "boolean") return String(value);
-  if (Array.isArray(value)) return `[${value.map((v) => serialize(v)).join(", ")}]`;
-  const entries = Object.entries(value).map(([k, v]) => `${/^[A-Za-z_$][\w$]*$/.test(k) ? k : JSON.stringify(k)}: ${serialize(v)}`);
-  return entries.length ? `{ ${entries.join(", ")} }` : "{}";
+  const key = (k) => (/^[A-Za-z_$][\w$]*$/.test(k) ? k : JSON.stringify(k));
+  const entries = Object.entries(value).filter(([, v]) => v !== undefined);
+  const inline = Array.isArray(value)
+    ? `[${value.map((v) => serialize(v)).join(", ")}]`
+    : entries.length ? `{ ${entries.map(([k, v]) => `${key(k)}: ${serialize(v)}`).join(", ")} }` : "{}";
+  if (indent == null || indent.length + inline.length <= 120 || !entries.length) return inline;
+  const inner = `${indent}  `;
+  const lines = Array.isArray(value)
+    ? value.map((v) => `${inner}${serialize(v, "", inner)},`)
+    : entries.map(([k, v]) => `${inner}${key(k)}: ${serialize(v, "", inner)},`);
+  return `${Array.isArray(value) ? "[" : "{"}\n${lines.join("\n")}\n${indent}${Array.isArray(value) ? "]" : "}"}`;
 }
 
 function quoteLike(text, like) {
@@ -273,14 +285,15 @@ export function setValue(src, path, value, { remove = false } = {}) {
   const at = locate(src, path);
   if (at.missing !== undefined) {
     if (remove) return src;
-    return addKey(src, at.object, at.missing, serialize(value));
+    return addKey(src, at.object, at.missing, value);
   }
   if (remove) return removeEntry(src, path, at);
   const old = src.slice(at.start, at.end);
   if (old.startsWith("`") && old.includes("${")) {
     throw new Error(`${pathText(path)} is a template literal with placeholders, so it can't be replaced here.`);
   }
-  const text = serialize(value, old);
+  const lineStart = src.lastIndexOf("\n", at.start - 1) + 1;
+  const text = serialize(value, old, src.slice(lineStart).match(/^[ \t]*/)[0]);
   let rest = src.slice(at.end);
   // Keep a trailing comment in its column: "key: 0.6,        // px"
   const gap = rest.match(/^(,?)( +)(?=\/\/)/);
@@ -291,17 +304,19 @@ export function setValue(src, path, value, { remove = false } = {}) {
   return src.slice(0, at.start) + text + rest;
 }
 
-function addKey(src, open, key, text) {
+function addKey(src, open, key, value) {
   const close = matchBracket(src, open);
   const name = /^[A-Za-z_$][\w$]*$/.test(key) ? key : JSON.stringify(key);
   const inner = src.slice(open + 1, close);
   const body = inner.replace(/\s+$/, "");
   const end = open + 1 + body.length;
+  let text = serialize(value);
   if (!inner.includes("\n")) {
     const sep = body.trim() ? (body.endsWith(",") ? " " : ", ") : " ";
     return src.slice(0, end) + `${sep}${name}: ${text} ` + src.slice(close);
   }
   const indent = (inner.match(/\n([ \t]*)\S/) || [, "  "])[1];
+  text = serialize(value, "", indent);
   // The last entry needs a comma after it (before its trailing comment, if any)
   let out = src;
   let at = end;

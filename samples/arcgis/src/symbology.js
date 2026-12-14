@@ -5,6 +5,8 @@ import { CONFIG } from "./config.js";
 import { STRINGS } from "./strings.js";
 import { effective } from "./resolve.js";
 import { rampStops, rampBytes, rampCss, position, RAMP_SCALES } from "./ramp.js";
+import { toCIM, toSVG } from "./symbol.js";
+import { ICONS } from "./icons.js";
 
 export const DERIVE = { color: "lighten" };
 
@@ -19,9 +21,14 @@ export function pointClasses() {
   return p.groups.flatMap((g) => g.classes.map((c) => {
     const chain = [p, g, c];
     const v = (prop) => effective(chain, prop, DERIVE);
-    return { group: g, cls: c, color: v("color"), size: v("size"), opacity: v("opacity"), outlineColor: v("outlineColor"), outlineWidth: v("outlineWidth") };
+    return { group: g, cls: c, color: v("color"), size: v("size"), opacity: v("opacity"), outlineColor: v("outlineColor"), outlineWidth: v("outlineWidth"), symbol: v("symbol") };
   }));
 }
+
+/** A class's layered symbol (see symbol.js) as SVG for the legend, or null without one */
+export const symbolSvg = (k, geometry = "point", box = 16) => (k.symbol?.layers?.length
+  ? toSVG(k.symbol, { color: k.color, opacity: k.opacity, icons: ICONS, geometry, box })
+  : null);
 
 export function pointRenderer() {
   const classes = pointClasses();
@@ -33,12 +40,14 @@ export function pointRenderer() {
       classes: classes.filter((k) => k.group === g).map((k) => ({
         label: STRINGS.legend.classes[k.cls.id],
         values: k.cls.id,
-        symbol: {
-          type: "simple-marker",
-          size: k.size,
-          color: [...hexRgb(k.color), k.opacity],
-          outline: { color: k.outlineColor, width: k.outlineWidth },
-        },
+        symbol: k.symbol?.layers?.length
+          ? toCIM(k.symbol, { color: k.color, size: k.size, opacity: k.opacity, icons: ICONS })
+          : {
+            type: "simple-marker",
+            size: k.size,
+            color: [...hexRgb(k.color), k.opacity],
+            outline: { color: k.outlineColor, width: k.outlineWidth },
+          },
       })),
     })),
   };
@@ -66,6 +75,33 @@ export function zoneRenderer() {
         color: [...hexRgb(k.color), k.opacity],
         outline: { color: k.outlineColor, width: k.outlineWidth },
       },
+    })),
+  };
+}
+
+/** Every district class with the values it draws with */
+export function districtClasses() {
+  const d = CONFIG.districts;
+  return d.classes.map((c) => {
+    const v = (prop) => effective([d, c], prop);
+    return { cls: c, label: STRINGS.legend.districts[c.id], color: v("color"), fillOpacity: v("fillOpacity"), outlineColor: v("outlineColor"), outlineWidth: v("outlineWidth"), outlineOpacity: v("outlineOpacity"), symbol: v("symbol") };
+  });
+}
+
+export function districtRenderer() {
+  return {
+    type: "unique-value",
+    field: "kind",
+    uniqueValueInfos: districtClasses().map((k) => ({
+      value: k.cls.id,
+      label: k.label,
+      symbol: k.symbol?.layers?.length
+        ? toCIM(k.symbol, { color: k.color, icons: ICONS, geometry: "polygon" })
+        : {
+          type: "simple-fill",
+          color: [...hexRgb(k.color), k.fillOpacity],
+          outline: { color: [...hexRgb(k.outlineColor), k.outlineOpacity], width: k.outlineWidth },
+        },
     })),
   };
 }
@@ -124,8 +160,29 @@ const rampProps = (min, max, step, unit) => ({
   rampMax: { type: "number", min, max, step, unit, label: "Ramp end" },
 });
 
-/** The layers as the dev editor's Symbology mode sees them (zonesLayer is optional: the 3D scene has none) */
-export function editorLayers(pointsLayer, zonesLayer, parcelsLayer, elevationLayer) {
+/** The layers as the dev editor's Symbology mode sees them (all but points are optional: the 3D scene has only points) */
+export function editorLayers(pointsLayer, zonesLayer, parcelsLayer, elevationLayer, districtsLayer) {
+  const districts = {
+    id: "districts",
+    label: STRINGS.legend.districtsHeading,
+    node: CONFIG.districts,
+    layer: districtsLayer,
+    nodeFor: (a) => CONFIG.districts.classes.find((c) => c.id === a.kind),
+    props: {
+      symbol: { type: "symbol", replaces: ["fillOpacity", "outlineColor", "outlineWidth", "outlineOpacity"] },
+      color: { type: "color", label: "Fill colour" },
+      fillOpacity: { type: "opacity" },
+      outlineColor: { type: "color" },
+      outlineWidth: { type: "number", min: 0, max: 6, step: 0.25, unit: "px" },
+      outlineOpacity: { type: "opacity" },
+    },
+    own: ["symbol", "fillOpacity", "outlineColor", "outlineWidth", "outlineOpacity"],
+    children: {
+      key: "classes",
+      label: (c) => STRINGS.legend.districts[c.id],
+      own: ["symbol", "color", "fillOpacity", "outlineColor", "outlineWidth", "outlineOpacity"],
+    },
+  };
   const parcels = {
     id: "parcels",
     label: STRINGS.legend.parcelsHeading,
@@ -180,23 +237,24 @@ export function editorLayers(pointsLayer, zonesLayer, parcelsLayer, elevationLay
     layer: pointsLayer,
     nodeFor: (a) => CONFIG.points.groups.find((g) => g.id === a.group)?.classes.find((c) => c.id === a.cls),
     props: {
+      symbol: { type: "symbol", replaces: ["outlineColor", "outlineWidth"] },
       color: { type: "color" },
-      size: { type: "number", min: 2, max: 30, step: 0.5, unit: "px" },
+      size: { type: "number", min: 2, max: 40, step: 0.5, unit: "px" },
       opacity: { type: "opacity" },
       outlineColor: { type: "color" },
       outlineWidth: { type: "number", min: 0, max: 4, step: 0.25, unit: "px" },
     },
-    own: ["size", "opacity", "outlineColor", "outlineWidth"],
+    own: ["symbol", "size", "opacity", "outlineColor", "outlineWidth"],
     derive: DERIVE,
     children: {
       key: "groups",
       label: (g) => STRINGS.legend.groups[g.id],
-      own: ["color", "size", "opacity", "outlineColor", "outlineWidth"],
+      own: ["symbol", "color", "size", "opacity", "outlineColor", "outlineWidth"],
       children: {
         key: "classes",
         label: (c) => STRINGS.legend.classes[c.id],
-        own: ["color", "size", "opacity", "outlineColor", "outlineWidth"],
+        own: ["symbol", "color", "size", "opacity", "outlineColor", "outlineWidth"],
       },
     },
-  }, ...(parcelsLayer ? [parcels] : []), ...(zonesLayer ? [zones] : []), ...(elevationLayer ? [elevation] : [])];
+  }, ...(districtsLayer ? [districts] : []), ...(parcelsLayer ? [parcels] : []), ...(zonesLayer ? [zones] : []), ...(elevationLayer ? [elevation] : [])];
 }

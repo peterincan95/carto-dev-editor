@@ -8,6 +8,7 @@
 //     config: ["src/config.js"],    // modules whose values Symbology and Global settings may set
 //     fonts:  { dir: "src/fonts", sheet: "src/fonts.css" },   // optional: where installed Google Fonts go (these are the defaults)
 //     claude: { model: "sonnet" },  // optional: options for the AI requests (command, model, effort)
+//     icons:  "src/icons.js",       // optional: where icons used by symbols are copied (Symbology's symbol editor)
 //   })]
 //
 // It does four things:
@@ -32,6 +33,7 @@ import { createFonts } from "./fonts.js";
 import { createClaude } from "./claude.js";
 import { createAi } from "./ai.js";
 import { createPrefs } from "./prefs.js";
+import { createIcons } from "./icons.js";
 
 const PKG = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const VIRTUAL = "virtual:carto-dev-editor";
@@ -95,10 +97,12 @@ export default function devEditor(options = {}) {
       return [
         `import { startEditor } from ${JSON.stringify(slash(path.join(PKG, "src/index.js")))};`,
         ...[...copy, ...config].map(imp),
+        ...(opts.icons ? [imp({ f: slash(opts.icons), name: "icons" })] : []),
         "startEditor({",
         `  copy: ${list(copy)},`,
         `  config: ${list(config)},`,
         `  css: ${JSON.stringify(opts.css.map(slash))},`,
+        ...(opts.icons ? [`  icons: { file: ${JSON.stringify(slash(opts.icons))}, module: icons },`] : []),
         "});",
       ].join("\n");
     },
@@ -118,6 +122,11 @@ export default function devEditor(options = {}) {
       handlers["fonts-installed"] = () => fonts.installed();
       handlers["fonts-install"] = (body) => fonts.install(body);
       Object.assign(handlers, createPrefs({ root }));
+      if (opts.icons) {
+        const icons = createIcons({ root, file: opts.icons, onWrite: remember });
+        icons.ensureModule();
+        Object.assign(handlers, icons);
+      }
       Object.assign(handlers, createAi({ claude: createClaude({ root, ...(opts.claude ?? {}) }), css: opts.css, root }));
       server.middlewares.use(ROUTE, (req, res) => {
         const name = req.url.replace(/^\//, "").split("?")[0];

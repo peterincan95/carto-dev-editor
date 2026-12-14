@@ -7,7 +7,7 @@ import "./style.css";
 import { STRINGS } from "./strings.js";
 import { setRich } from "./rich.js";
 import { CONFIG } from "./config.js";
-import { heightAt, makeTracks, makeSites, makeReadings } from "./data.js";
+import { heightAt, makeTracks, makeSites, makeReadings, makeZones } from "./data.js";
 import { effective } from "./resolve.js";
 import { rampBytes, rampSteps, rampCss, rampRgbAt, position, RAMP_SCALES } from "./ramp.js";
 
@@ -128,31 +128,54 @@ function buildTracks() {
   }
 }
 
+// Round points with a fill and an outline, each with its own opacity. size is
+// the whole diameter, outline included (px, times the pixel ratio).
+const pointUniforms = () => ({
+  size: { value: 1 }, fillOpacity: { value: 1 },
+  outline: { value: new THREE.Color() }, outlineWidth: { value: 0 }, outlineOpacity: { value: 1 },
+});
+const POINT_FRAGMENT = `
+  uniform float size;
+  uniform float fillOpacity;
+  uniform vec3 outline;
+  uniform float outlineWidth;
+  uniform float outlineOpacity;
+  varying vec3 vColor;
+  void main() {
+    float d = length(gl_PointCoord - 0.5) * size;   // px from the centre
+    if (d > size * 0.5) discard;
+    bool edge = outlineWidth > 0.0 && d > size * 0.5 - outlineWidth;
+    gl_FragColor = edge ? vec4(outline, outlineOpacity) : vec4(vColor, fillOpacity);
+  }`;
+function setPointStyle(uniforms, st, pr) {
+  uniforms.size.value = st.size * pr;
+  uniforms.fillOpacity.value = st.fillOpacity;
+  uniforms.outline.value.set(st.outlineColor);
+  uniforms.outlineWidth.value = st.outlineWidth * pr;
+  uniforms.outlineOpacity.value = st.outlineOpacity;
+}
+
 // Sites: round, outlined points; one object per class
 const siteData = makeSites(CONFIG.sites.classes.map((c) => c.id));
-const pointShader = {
-  vertexShader: `
-    uniform float size;
-    void main() {
-      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-      gl_PointSize = size;
-    }`,
-  fragmentShader: `
-    uniform vec3 color;
-    uniform vec3 outline;
-    uniform float size;
-    void main() {
-      float r = length(gl_PointCoord - 0.5) * 2.0;
-      if (r > 1.0) discard;
-      float edge = 1.0 - 3.0 / size;
-      gl_FragColor = vec4(r > edge ? outline : color, 1.0);
-    }`,
+const siteStyle = (c) => {
+  const v = (prop) => effective([CONFIG.sites, c], prop);
+  return { color: v("color"), size: v("size"), fillOpacity: v("fillOpacity"), outlineColor: v("outlineColor"), outlineWidth: v("outlineWidth"), outlineOpacity: v("outlineOpacity") };
 };
 const siteObjects = CONFIG.sites.classes.map((c) => {
   const material = new THREE.ShaderMaterial({
-    ...pointShader,
-    uniforms: { color: { value: new THREE.Color() }, outline: { value: new THREE.Color() }, size: { value: 1 } },
+    vertexShader: `
+      uniform float size;
+      uniform vec3 color;
+      varying vec3 vColor;
+      void main() {
+        vColor = color;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        gl_PointSize = size;
+      }`,
+    fragmentShader: POINT_FRAGMENT,
+    uniforms: { ...pointUniforms(), color: { value: new THREE.Color() } },
     depthTest: false,
+    transparent: true,
   });
   const obj = new THREE.Points(new THREE.BufferGeometry(), material);
   obj.userData.cls = c.id;
@@ -180,14 +203,8 @@ const readings = new THREE.Points(new THREE.BufferGeometry(), new THREE.ShaderMa
       gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
       gl_PointSize = size;
     }`,
-  fragmentShader: `
-    uniform float opacity;
-    varying vec3 vColor;
-    void main() {
-      if (length(gl_PointCoord - 0.5) > 0.5) discard;
-      gl_FragColor = vec4(vColor, opacity);
-    }`,
-  uniforms: { size: { value: 1 }, opacity: { value: 1 } },
+  fragmentShader: POINT_FRAGMENT,
+  uniforms: pointUniforms(),
   transparent: true,
   depthWrite: false,
 }));
@@ -206,14 +223,97 @@ function applyReadings() {
     colors.set([c.r, c.g, c.b], i * 3);
   });
   readings.geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
-  readings.material.uniforms.size.value = r.size * renderer.getPixelRatio();
-  readings.material.uniforms.opacity.value = r.opacity;
+  setPointStyle(readings.material.uniforms, { ...r, fillOpacity: r.opacity }, renderer.getPixelRatio());
+}
+
+// Zones: polygons draped on the terrain. Fills are painted into a texture on a
+// copy of the terrain's surface, unlit so they show their true colour; outlines are fat lines along the ground.
+const zoneData = makeZones(CONFIG.zones.classes.map((c) => c.id));
+const zoneStyle = (c) => {
+  const v = (prop) => effective([CONFIG.zones, c], prop);
+  return { color: v("color"), fillOpacity: v("fillOpacity"), outlineColor: v("outlineColor"), outlineWidth: v("outlineWidth"), outlineOpacity: v("outlineOpacity") };
+};
+const zoneGeo = new THREE.PlaneGeometry(90, 90, 160, 160).rotateX(-Math.PI / 2);
+const zoneCanvas = Object.assign(document.createElement("canvas"), { width: 2048, height: 2048 });
+const zoneTexture = new THREE.CanvasTexture(zoneCanvas);
+zoneTexture.colorSpace = THREE.SRGBColorSpace;
+zoneTexture.anisotropy = 4;
+const zoneFill = new THREE.Mesh(zoneGeo, new THREE.MeshBasicMaterial({
+  map: zoneTexture, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2,
+}));
+zoneFill.renderOrder = 0.5;
+scene.add(zoneFill);
+const zoneLines = CONFIG.zones.classes.map((c) => {
+  const obj = new LineSegments2(new LineSegmentsGeometry(), new LineMaterial({ transparent: true, depthWrite: false }));
+  obj.userData.cls = c.id;
+  obj.renderOrder = 0.6;
+  scene.add(obj);
+  return obj;
+});
+// Point in polygon (x, z), for picking
+const inRing = (ring, x, z) => {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [xi, zi] = ring[i], [xj, zj] = ring[j];
+    if ((zi > z) !== (zj > z) && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) inside = !inside;
+  }
+  return inside;
+};
+
+function buildZones() {
+  const pos = zoneGeo.attributes.position;
+  for (let i = 0; i < pos.count; i++) pos.setY(i, baseHeights[i] * CONFIG.verticalExaggeration + 0.05);
+  pos.needsUpdate = true;
+  zoneGeo.computeVertexNormals();
+  // Outlines: each edge cut into short pieces that follow the ground
+  for (const obj of zoneLines) {
+    const segs = [];
+    for (const z of zoneData.filter((d) => d.cls === obj.userData.cls)) {
+      const pts = [];
+      z.ring.forEach(([x0, z0], k) => {
+        const [x1, z1] = z.ring[(k + 1) % z.ring.length];
+        const n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, z1 - z0) / 0.5));
+        for (let s = 0; s < n; s++) pts.push([x0 + ((x1 - x0) * s) / n, z0 + ((z1 - z0) * s) / n]);
+      });
+      pts.forEach(([x0, z0], k) => {
+        const [x1, z1] = pts[(k + 1) % pts.length];
+        segs.push(x0, ground(x0, z0, 0.15), z0, x1, ground(x1, z1, 0.15), z1);
+      });
+    }
+    obj.geometry.dispose();
+    obj.geometry = new LineSegmentsGeometry().setPositions(segs);
+  }
+}
+function applyZones() {
+  const ctx = zoneCanvas.getContext("2d");
+  const W = zoneCanvas.width, toPx = (v) => ((v + 45) / 90) * W;
+  ctx.clearRect(0, 0, W, W);
+  for (const z of zoneData) {
+    const st = zoneStyle(CONFIG.zones.classes.find((c) => c.id === z.cls));
+    ctx.globalAlpha = st.fillOpacity;
+    ctx.fillStyle = st.color;
+    ctx.beginPath();
+    z.ring.forEach(([x, zz], k) => (k ? ctx.lineTo(toPx(x), toPx(zz)) : ctx.moveTo(toPx(x), toPx(zz))));
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  zoneTexture.needsUpdate = true;
+  const pr = renderer.getPixelRatio();
+  for (const obj of zoneLines) {
+    const st = zoneStyle(CONFIG.zones.classes.find((c) => c.id === obj.userData.cls));
+    obj.material.color.set(st.outlineColor);
+    obj.material.linewidth = st.outlineWidth * pr;
+    obj.material.opacity = st.outlineOpacity;
+    obj.visible = st.outlineWidth > 0;
+  }
 }
 
 // Symbology from CONFIG: a class's own value, else its layer's
 function applySymbology() {
   applyTerrainRamp();
   applyReadings();
+  applyZones();
   const pr = renderer.getPixelRatio();
   for (const obj of trackObjects) {
     const { chain } = trackClasses().find(({ c }) => c.id === obj.userData.cls);
@@ -223,10 +323,9 @@ function applySymbology() {
     obj.material.opacity = st.opacity;
   }
   for (const obj of siteObjects) {
-    const c = CONFIG.sites.classes.find((k) => k.id === obj.userData.cls);
-    obj.material.uniforms.color.value.set(c.color);
-    obj.material.uniforms.outline.value.set(c.outlineColor ?? CONFIG.sites.outlineColor);
-    obj.material.uniforms.size.value = (c.size ?? CONFIG.sites.size) * pr;
+    const st = siteStyle(CONFIG.sites.classes.find((k) => k.id === obj.userData.cls));
+    obj.material.uniforms.color.value.set(st.color);
+    setPointStyle(obj.material.uniforms, st, pr);
   }
   renderLegend();
 }
@@ -244,7 +343,8 @@ function legendItems(listId, items, kind) {
 }
 function renderLegend() {
   legendItems("legend-tracks", trackClasses().map(({ chain, c }) => ({ c, color: trackStyle(chain).color })), "line");
-  legendItems("legend-sites", CONFIG.sites.classes.map((c) => ({ c, color: c.color })), "point");
+  legendItems("legend-sites", CONFIG.sites.classes.map((c) => ({ c, color: siteStyle(c).color })), "point");
+  legendItems("legend-zones", CONFIG.zones.classes.map((c) => ({ c, color: zoneStyle(c).color })), "polygon");
   rampLegend("legend-readings", CONFIG.readings);
   rampLegend("legend-terrain", CONFIG.terrain);
 }
@@ -277,7 +377,7 @@ function resize() {
   renderer.setSize(w, h, false);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
-  for (const obj of trackObjects) obj.material.resolution.set(w * renderer.getPixelRatio(), h * renderer.getPixelRatio());
+  for (const obj of [...trackObjects, ...zoneLines]) obj.material.resolution.set(w * renderer.getPixelRatio(), h * renderer.getPixelRatio());
 }
 addEventListener("resize", resize);
 
@@ -312,6 +412,7 @@ export function refreshAll() {
   buildTracks();
   buildSites();
   buildReadings();
+  buildZones();
   applySymbology();
 }
 
@@ -360,9 +461,22 @@ function pick(event) {
   }
   const rect = canvas.getBoundingClientRect();
   raycaster.setFromCamera(new THREE.Vector2(((px - rect.left) / rect.width) * 2 - 1, -((py - rect.top) / rect.height) * 2 + 1), camera);
-  return raycaster.intersectObject(terrain).length ? { layer: "terrain", node: CONFIG.terrain } : null;
+  const hit = raycaster.intersectObject(terrain)[0];
+  if (!hit) return null;
+  const zone = zoneData.find((z) => inRing(z.ring, hit.point.x, hit.point.z));
+  if (zone) return { layer: "zones", node: CONFIG.zones.classes.find((c) => c.id === zone.cls) };
+  return { layer: "terrain", node: CONFIG.terrain };
 }
 const raycaster = new THREE.Raycaster();
+
+// A point layer's fields in the editor
+const pointProps = {
+  size: { type: "number", min: 2, max: 30, step: 1, unit: "px", label: "Size (outline included)" },
+  fillOpacity: { type: "opacity" },
+  outlineColor: { type: "color" },
+  outlineWidth: { type: "number", min: 0, max: 6, step: 0.25, unit: "px" },
+  outlineOpacity: { type: "opacity" },
+};
 
 // A continuous ramp's fields in the editor
 const rampProps = (min, max, step) => ({
@@ -416,6 +530,7 @@ if (import.meta.env.DEV) {
       layers: [
         {
           id: "tracks",
+          geometry: "line",
           label: STRINGS.legend.tracks,
           node: CONFIG.tracks,
           props: {
@@ -438,30 +553,48 @@ if (import.meta.env.DEV) {
         },
         {
           id: "sites",
+          geometry: "point",
           label: STRINGS.legend.sites,
           node: CONFIG.sites,
-          props: {
-            size: { type: "number", min: 2, max: 30, step: 1, unit: "px" },
-            outlineColor: { type: "color" },
-            color: { type: "color" },
-          },
-          own: ["size", "outlineColor"],
+          props: { ...pointProps, color: { type: "color" } },
+          own: ["size", "fillOpacity", "outlineColor", "outlineWidth", "outlineOpacity"],
           children: {
             key: "classes",
             label: (c) => STRINGS.legend.classes[c.id],
-            own: ["color", "size", "outlineColor"],
+            own: ["color", "size", "fillOpacity", "outlineColor", "outlineWidth", "outlineOpacity"],
+          },
+        },
+        {
+          id: "zones",
+          geometry: "polygon",
+          label: STRINGS.legend.zones,
+          node: CONFIG.zones,
+          props: {
+            color: { type: "color", label: "Fill colour" },
+            fillOpacity: { type: "opacity" },
+            outlineColor: { type: "color" },
+            outlineWidth: { type: "number", min: 0, max: 8, step: 0.25, unit: "px" },
+            outlineOpacity: { type: "opacity" },
+          },
+          own: ["fillOpacity", "outlineColor", "outlineWidth", "outlineOpacity"],
+          children: {
+            key: "classes",
+            label: (c) => STRINGS.legend.classes[c.id],
+            own: ["color", "fillOpacity", "outlineColor", "outlineWidth", "outlineOpacity"],
           },
         },
         {
           id: "readings",
+          geometry: "point",
           label: STRINGS.legend.readings,
           node: CONFIG.readings,
           props: {
             ...rampProps(0, 1000, 1),
+            ...pointProps,
             size: { type: "number", min: 1, max: 20, step: 0.5, unit: "px" },
-            opacity: { type: "opacity" },
+            opacity: { type: "opacity", label: "Fill opacity" },
           },
-          own: ["colormap", "scale", "rampMin", "rampMax", "size", "opacity"],
+          own: ["colormap", "scale", "rampMin", "rampMax", "size", "opacity", "outlineColor", "outlineWidth", "outlineOpacity"],
         },
         {
           id: "terrain",

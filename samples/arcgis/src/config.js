@@ -32,6 +32,19 @@ export const CONFIG = {
     ],
   },
 
+  // Districts: polygons classed by kind
+  districts: {
+    fillOpacity: 0.3,
+    outlineColor: "#2b2b2b",
+    outlineWidth: 1,      // px
+    outlineOpacity: 0.8,
+    classes: [
+      { id: "d1", color: "#e9c46a" },
+      { id: "d2", color: "#8d99ae" },
+      { id: "d3", color: "#52b788", fillOpacity: 0.4 },
+    ],
+  },
+
   // Parcels: points shaded by value on a continuous colour ramp
   parcels: {
     colormap: "scm/lipari",

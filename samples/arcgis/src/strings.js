@@ -29,6 +29,8 @@ export const STRINGS = {
     // Placeholders: lorem ipsum until the copy is written
     parcelsHeading: "Lorem ipsum dolor",
     elevationHeading: "Lorem ipsum",
+    districtsHeading: "Lorem ipsum amet",
+    districts: { d1: "Lorem", d2: "Ipsum", d3: "Dolor" },
   },
   notice: "Sample data only: these places and canopy figures are made up for testing.",
   controls: {
@@ -37,6 +39,7 @@ export const STRINGS = {
     toggleZones: "Show canopy cover",
     toggleParcels: "Lorem ipsum dolor",
     toggleElevation: "Lorem ipsum sit",
+    toggleDistricts: "Lorem ipsum amet",
   },
   errors: {
     load: "The map couldn't load. Check your connection and reload the page.",

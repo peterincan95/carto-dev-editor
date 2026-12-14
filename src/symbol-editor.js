@@ -1,0 +1,299 @@
+// The symbol editor: a window beside Symbology's panel for building a level's
+// symbol from layers (src/shared/symbol.js). Layers are listed top first;
+// drag a row (or use its arrows) to reorder. One part of one layer can take
+// the class's colour ("class colour"), so each class draws the same symbol in
+// its own colour. Edits show live and each finished change is one undo step.
+import { h, icon, iconButton } from "./ui.js";
+import { control } from "./config.js";
+import { toSVG, iconOf, symbolGeometry } from "./shared/symbol.js";
+import { iconPicker } from "./icon-picker.js";
+
+const POS = "carto-dev-editor:symbol-window";
+const STAND_IN = "#8a8f98";   // the class colour in previews, for a level without a colour of its own
+// Drag a window by its header; remember where it was left (key)
+function dragBy(header, win, key) {
+  const place = (x, y) => {
+    const r = win.getBoundingClientRect();
+    win.style.left = `${Math.min(Math.max(8, x), innerWidth - r.width - 8)}px`;
+    win.style.top = `${Math.min(Math.max(8, y), innerHeight - r.height - 8)}px`;
+  };
+  header.addEventListener("pointerdown", (e) => {
+    if (e.target.closest("button")) return;
+    const r = win.getBoundingClientRect();
+    const dx = e.clientX - r.left, dy = e.clientY - r.top;
+    const move = (ev) => place(ev.clientX - dx, ev.clientY - dy);
+    const up = () => {
+      removeEventListener("pointermove", move);
+      removeEventListener("pointerup", up);
+      const b = win.getBoundingClientRect();
+      if (key) localStorage.setItem(key, JSON.stringify({ x: Math.round(b.left), y: Math.round(b.top) }));
+    };
+    addEventListener("pointermove", move);
+    addEventListener("pointerup", up);
+  });
+}
+const clone = (v) => (v === undefined ? undefined : structuredClone(v));
+const humanize = (id) => String(id ?? "").replace(/^[a-z]+\//, "").replace(/[_-]+/g, " ").replace(/^\w/, (c) => c.toUpperCase());
+
+const DASHES = { solid: null, dashed: [6, 3], dotted: [1, 3], "dash dot": [6, 3, 1, 3], "long dash": [12, 4] };
+const dashName = (d) => Object.entries(DASHES).find(([, v]) => JSON.stringify(v) === JSON.stringify(d ?? null))?.[0] ?? "dashed";
+
+/**
+ * Open the window. ctx: {
+ *   title, geometry,
+ *   get() -> the level's symbol (its own or inherited), own() -> whether it's its own,
+ *   inheritedFrom: label of the level it comes from (or null),
+ *   classColor() -> the level's colour, for previews,
+ *   live(symbol) -> show a value without staging it, commit(label, to, from) -> stage it,
+ *   icons -> the project's ICONS object (or null),
+ * }
+ * Returns { refresh(), close(), ctx }.
+ */
+export function openSymbolEditor(ui, ctx, { onClose } = {}) {
+  let selected = 0;
+  let picker = null;   // the icon picker window, when open
+  let draft = clone(ctx.get());
+  let before = clone(ctx.own() ? ctx.get() : undefined);
+
+  const body = h("div", { class: "ed-popup-body ed-symwin-body" });
+  const titleEl = h("div", { class: "ed-popup-title" });
+  const subtitleEl = h("div", { class: "ed-popup-subtitle" });
+  const header = h("header", { class: "ed-popup-header" },
+    h("div", { class: "ed-popup-heading" }, titleEl, subtitleEl),
+    iconButton("x", "Close", () => close()));
+  const el = h("div", { class: "ed-popup ed-popup-wide ed-symwin", role: "dialog", "aria-label": "Symbol" }, header, body);
+  ui.root.append(el);
+
+  // Where it opens: where it was last, else to the left of the panel
+  const place = (x, y) => {
+    const r = el.getBoundingClientRect();
+    el.style.left = `${Math.min(Math.max(8, x), innerWidth - r.width - 8)}px`;
+    el.style.top = `${Math.min(Math.max(8, y), innerHeight - r.height - 8)}px`;
+  };
+  const saved = JSON.parse(localStorage.getItem(POS) || "null");
+  requestAnimationFrame(() => place(saved?.x ?? Math.max(8, innerWidth - 980), saved?.y ?? 90));
+  el.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") { e.stopPropagation(); close(); }
+  });
+  dragBy(header, el, POS);
+
+  function close() {
+    closePicker();
+    el.remove();
+    onClose?.();
+  }
+
+  // The icon picker: its own window, over the symbol editor
+  function closePicker() {
+    picker?.remove();
+    picker = null;
+  }
+  function openPicker() {
+    closePicker();
+    const head = h("header", { class: "ed-popup-header" },
+      h("div", { class: "ed-popup-heading" }, h("div", { class: "ed-popup-title" }, "Icon")),
+      iconButton("x", "Close", closePicker));
+    const win = h("div", { class: "ed-popup ed-popup-wide ed-symwin ed-iconwin", role: "dialog", "aria-label": "Icon" }, head,
+      h("div", { class: "ed-popup-body ed-symwin-body" }, iconPicker({
+        ui, icons: ctx.icons,
+        onPick: (ic) => { const i = selected; closePicker(); change("symbol: icon", (d) => { d.layers[i].icon = ic.id; }); },
+      })));
+    win.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.stopPropagation(); closePicker(); } });
+    ui.root.append(win);
+    const r = el.getBoundingClientRect();
+    win.style.left = `${Math.min(r.left + 24, innerWidth - 420)}px`;
+    win.style.top = `${Math.min(r.top + 40, innerHeight - 200)}px`;
+    dragBy(head, win);
+    picker = win;
+    requestAnimationFrame(() => win.querySelector("input[type=search]")?.focus());
+  }
+
+  // ---- changes: live while dragging, one undo step when done
+  const geometry = () => ctx.geometry ?? symbolGeometry(draft);
+  const layers = () => draft?.layers ?? [];
+  function live() { ctx.live(clone(draft)); }
+  function commit(label) {
+    const to = clone(draft);
+    ctx.commit(label, to, before);
+    before = clone(to);
+  }
+  // A change to the structure (add, remove, reorder...): straight to one step
+  function change(label, fn) {
+    if (!draft) draft = { layers: [] };
+    fn(draft);
+    live();
+    commit(label);
+    render();
+  }
+
+  // ---- previews
+  const preview = (sym, size, box = size) => {
+    const wrap = h("span", { class: "ed-sympreview", style: `width:${box}px;height:${box}px` });
+    wrap.innerHTML = toSVG(sym, { color: ctx.classColor() ?? STAND_IN, icons: ctx.icons ?? {}, geometry: geometry(), box });
+    return wrap;
+  };
+  const layerPreview = (l) => preview({ layers: [{ ...l, enabled: true }] }, 22);
+
+  // ---- the layer list
+  function layerRow(l, i) {
+    const name = l.type === "stroke" ? `Stroke${l.dash ? ` (${dashName(l.dash)})` : ""}` : l.type === "fill" ? (l.hatch ? "Hatch fill" : "Fill") : humanize(l.icon ?? "shape/circle");
+    const cc = l.classColor ? (l.type ? "class colour" : `class colour: ${l.classColor}`) : null;
+    const row = h("div", {
+      class: "ed-symlayer", role: "option", "aria-selected": String(i === selected), draggable: "true", tabindex: "0",
+      "data-off": l.enabled === false || null,
+      onclick: (e) => { if (!e.target.closest("button")) { selected = i; render(); } },
+      onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); selected = i; render(); } },
+    },
+    h("span", { class: "ed-symlayer-grip", "aria-hidden": "true" }, icon("grip", 12)),
+    layerPreview(l),
+    h("span", { class: "ed-symlayer-name" }, name, cc ? h("span", { class: "ed-tag" }, cc) : null),
+    iconButton("up", "Move up", () => i > 0 && change("symbol: reorder", (d) => { d.layers.splice(i - 1, 0, d.layers.splice(i, 1)[0]); selected = i - 1; }), { disabled: i === 0 }),
+    h("button", { type: "button", class: "ed-icon-btn", title: l.enabled === false ? "Show" : "Hide", "aria-pressed": String(l.enabled !== false),
+      onclick: () => change(`symbol: ${l.enabled === false ? "show" : "hide"} layer`, (d) => { d.layers[i].enabled = d.layers[i].enabled === false ? undefined : false; }) },
+    icon(l.enabled === false ? "dot" : "check", 14)),
+    iconButton("x", "Remove layer", () => change("symbol: remove layer", (d) => { d.layers.splice(i, 1); selected = Math.max(0, Math.min(selected, d.layers.length - 1)); })));
+    // Drag to reorder
+    row.addEventListener("dragstart", (e) => { e.dataTransfer.setData("text/x-symbol-layer", String(i)); e.dataTransfer.effectAllowed = "move"; });
+    row.addEventListener("dragover", (e) => { if (e.dataTransfer.types.includes("text/x-symbol-layer")) { e.preventDefault(); row.dataset.drop = ""; } });
+    row.addEventListener("dragleave", () => { delete row.dataset.drop; });
+    row.addEventListener("drop", (e) => {
+      e.preventDefault();
+      const from = Number(e.dataTransfer.getData("text/x-symbol-layer"));
+      if (from !== i) change("symbol: reorder", (d) => { d.layers.splice(i, 0, d.layers.splice(from, 1)[0]); selected = i; });
+    });
+    return row;
+  }
+
+  function addButtons() {
+    const g = geometry();
+    const add = (label, layer) => h("button", { type: "button", class: "ed-btn", onclick: () => change(`symbol: add ${label.toLowerCase()}`, (d) => {
+      // Until some part takes the class colour, the new layer does
+      if (!d.layers.some((x) => x.classColor)) layer.classColor = layer.type ? true : "fill";
+      d.layers.unshift(layer);
+      selected = 0;
+      if (layer.icon === "pick") { layer.icon = "shape/circle"; requestAnimationFrame(openPicker); }
+    }) }, icon("plus", 12), ` ${label}`);
+    if (g === "point") {
+      return [add("Shape", { icon: "shape/circle", size: 12, fill: "#ffffff", stroke: "#333333", strokeWidth: 0 }),
+        add("Icon", { icon: "pick", size: 9, fill: "#ffffff" })];
+    }
+    return [add("Stroke", { type: "stroke", color: "#333333", width: 1 }),
+      ...(g === "polygon" ? [add("Fill", { type: "fill", color: "#888888", opacity: 0.5 }), add("Hatch", { type: "fill", color: "#333333", hatch: { angle: 45, spacing: 6, width: 1 } })] : [])];
+  }
+
+  // ---- the selected layer's properties
+  function prop(label, def, get, set, path) {
+    const ctl = control(def, get(), {
+      onInput: (v) => { set(v); live(); },
+      onChange: (v) => { set(v); live(); commit(`symbol: ${label.toLowerCase()}`); refreshPreviews(); },
+    });
+    return h("div", { class: "ed-field", "data-path": path }, h("div", { class: "ed-field-head" }, h("span", { class: "ed-field-label" }, label)), ctl.el);
+  }
+  function classColourChoice(l) {
+    const opts = l.type ? [["none", "None"], ["on", "Yes"]] : [["none", "None"], ["fill", "Fill"], ["stroke", "Stroke"], ["both", "Both"]];
+    const now = l.classColor ? (l.type ? "on" : l.classColor) : "none";
+    return h("div", { class: "ed-field" },
+      h("div", { class: "ed-field-head" }, h("span", { class: "ed-field-label" }, "Inherits class colour"),
+        h("div", { class: "ed-seg", role: "group", "aria-label": "Which part inherits the class colour" }, opts.map(([id, label]) => h("button", {
+          type: "button", "aria-pressed": String(id === now),
+          onclick: () => change("symbol: class colour", (d) => {
+            // Only one part of one layer takes it
+            if (id !== "none") d.layers.forEach((x) => { delete x.classColor; });
+            const target = d.layers[selected];
+            if (id === "none") delete target.classColor;
+            else target.classColor = l.type ? true : id;
+          }),
+        }, label)))));
+  }
+  function layerProps(l) {
+    const L = () => draft.layers[selected];
+    const num = (label, key, min, max, step, unit, dflt = 0) => prop(label, { type: "number", min, max, step, unit }, () => L()[key] ?? dflt, (v) => { L()[key] = v; }, key);
+    const colour = (label, key, dflt) => prop(label, { type: "color" }, () => L()[key] ?? dflt, (v) => { L()[key] = v; }, key);
+    const opacity = (label, key) => prop(label, { type: "opacity" }, () => L()[key] ?? 1, (v) => { L()[key] = v; }, key);
+    const takes = (part) => (l.type ? !!l.classColor : l.classColor === part || l.classColor === "both");
+    const out = [];
+    if (!l.type) {
+      const ic = iconOf(l.icon, ctx.icons ?? {});
+      out.push(h("div", { class: "ed-field" },
+        h("div", { class: "ed-field-head" }, h("span", { class: "ed-field-label" }, "Icon")),
+        h("button", { type: "button", class: "ed-btn ed-symicon-btn", onclick: openPicker },
+          ic ? layerPreview({ ...l, fill: "#dddddd", stroke: null, classColor: null }) : null, humanize(l.icon), icon("next", 12))));
+      out.push(
+        num("Size", "size", 1, 80, 0.5, "px", 12),
+        num("Offset x", "offsetX", -40, 40, 0.5, "px"),
+        num("Offset y", "offsetY", -40, 40, 0.5, "px"),
+        num("Rotation", "rotation", -180, 180, 1, "°"),
+        classColourChoice(l),
+        takes("fill") ? null : colour("Fill", "fill", "#ffffff"),
+        opacity("Fill opacity", "fillOpacity"),
+        takes("stroke") ? null : colour("Stroke", "stroke", "#333333"),
+        num("Stroke width", "strokeWidth", 0, 10, 0.25, "px"),
+        opacity("Stroke opacity", "strokeOpacity"),
+      );
+    } else if (l.type === "stroke") {
+      out.push(
+        classColourChoice(l),
+        takes() ? null : colour("Colour", "color", "#333333"),
+        num("Width", "width", 0, 20, 0.25, "px", 1),
+        opacity("Opacity", "opacity"),
+        prop("Dashes", { type: "select", options: Object.keys(DASHES) }, () => dashName(L().dash), (v) => { L().dash = DASHES[v] ?? undefined; }, "dash"),
+        prop("Ends", { type: "select", options: ["round", "butt", "square"] }, () => L().cap ?? "round", (v) => { L().cap = v; }, "cap"),
+      );
+    } else {
+      out.push(
+        classColourChoice(l),
+        takes() ? null : colour("Colour", "color", "#888888"),
+        opacity("Opacity", "opacity"),
+      );
+      if (l.hatch) {
+        const hn = (label, key, min, max, step, unit, dflt) => prop(label, { type: "number", min, max, step, unit }, () => L().hatch[key] ?? dflt, (v) => { L().hatch[key] = v; }, key);
+        out.push(hn("Hatch angle", "angle", -90, 90, 5, "°", 45), hn("Line spacing", "spacing", 2, 40, 0.5, "px", 6), hn("Line width", "width", 0.25, 10, 0.25, "px", 1));
+      }
+    }
+    return out;
+  }
+
+  let bigPreview = null;
+  function refreshPreviews() {
+    bigPreview?.replaceWith((bigPreview = preview(draft, 72, 96)));
+    body.querySelectorAll(".ed-symlayer").forEach((row, i) => {
+      const l = layers()[i];
+      if (l) row.querySelector(".ed-sympreview")?.replaceWith(layerPreview(l));
+    });
+  }
+
+  function render() {
+    titleEl.textContent = `Symbol · ${ctx.title}`;
+    subtitleEl.textContent = ctx.own() ? "Custom" : ctx.inheritedFrom ? `From ${ctx.inheritedFrom}` : "None";
+    selected = Math.min(selected, Math.max(0, layers().length - 1));
+    bigPreview = preview(draft, 72, 96);
+    const sel = layers()[selected];
+    body.replaceChildren(...[
+      h("div", { class: "ed-symhead" }, bigPreview,
+        h("div", { class: "ed-symhead-text" },
+          ctx.own() && ctx.inheritedFrom
+            ? h("button", { type: "button", class: "ed-btn", onclick: () => { draft = clone(ctx.parent()); ctx.commit("symbol: use the level above's", undefined, before); before = undefined; render(); } }, `Use ${ctx.inheritedFrom}'s`)
+            : null,
+          ctx.own() && !ctx.inheritedFrom
+            ? h("button", { type: "button", class: "ed-btn", onclick: () => { ctx.commit("symbol: remove", undefined, before); close(); } }, "Remove symbol")
+            : null)),
+      h("h3", { class: "ed-section-title" }, "Layers"),
+      h("div", { class: "ed-symlayers", role: "listbox", "aria-label": "Symbol layers" }, layers().map(layerRow)),
+      h("div", { class: "ed-actions-row" }, addButtons()),
+      sel ? [h("h3", { class: "ed-section-title" }, "Layer"), ...layerProps(sel)] : null,
+    ].flat(Infinity).filter(Boolean));
+  }
+
+  render();
+  return {
+    ctx,
+    // After undo/redo or another change: start again from the level's symbol
+    refresh(next = ctx) {
+      ctx = next;
+      draft = clone(ctx.get());
+      before = clone(ctx.own() ? ctx.get() : undefined);
+      render();
+    },
+    close,
+  };
+}

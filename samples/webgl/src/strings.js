@@ -10,6 +10,7 @@ export const STRINGS = {
     // Placeholders: lorem ipsum until the copy is written
     readings: "Lorem ipsum",
     terrain: "Lorem ipsum dolor",
+    zones: "Lorem ipsum sit",
     groups: {
       air: "Aircraft",
       ground: "On foot",
@@ -20,6 +21,9 @@ export const STRINGS = {
       survey: "Survey drone",
       base: "Base camp",
       outpost: "Field station",
+      permit: "Lorem ipsum",
+      closed: "Dolor sit",
+      study: "Amet",
     },
   },
   readout: {

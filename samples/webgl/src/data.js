@@ -60,3 +60,17 @@ export function makeReadings(count = 700) {
     return { x, z, value: Math.round(value * 10) / 10 };
   });
 }
+
+/** Zones: irregular polygons (rings of [x, z]), each with a class */
+export function makeZones(classes, count = 9) {
+  const rand = random(29);
+  return Array.from({ length: count }, (_, i) => {
+    const cx = (rand() - 0.5) * 66, cz = (rand() - 0.5) * 66;
+    const r = 5 + rand() * 6, n = 14;
+    const ring = Array.from({ length: n }, (_, k) => {
+      const a = (k / n) * Math.PI * 2, rr = r * (0.7 + rand() * 0.45);
+      return [cx + Math.cos(a) * rr, cz + Math.sin(a) * rr];
+    });
+    return { cls: classes[i % classes.length], ring };
+  });
+}

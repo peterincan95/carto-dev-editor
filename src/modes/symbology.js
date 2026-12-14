@@ -19,6 +19,7 @@
 //     pick(event),                    optional: what's under the pointer -> { layer: id, node: configObject } | null
 //     layers: [{
 //       id, label,
+//       geometry: "point",            point, line or polygon: the shape of its swatches (ArcGIS layers: read from the layer)
 //       node: CONFIG.tracks,          the layer's config object
 //       props: {                      every property, at any level: name -> field definition
 //         width:   { type: "number", min: 0, max: 8, step: 0.5, unit: "px" },
@@ -52,7 +53,15 @@
 //
 // A property a level lists that a level above also lists is inherited unless
 // set; one only it lists is its own. Field types: color, opacity, number,
-// boolean, select ({ options }), text, colormap.
+// boolean, select ({ options }), text, colormap, symbol.
+//
+// Layered symbols (src/shared/symbol.js): a prop of type "symbol" gives each
+// level that lists it a Symbol button, which opens the symbol editor. It's
+// inherited like any other prop, and a symbol's "class colour" part takes each
+// level's colour. replaces: the props a symbol makes moot (hidden while one is
+// set). The app draws with toCIM(symbol, { color, size, opacity, icons }).
+//
+//   props: { symbol: { type: "symbol", replaces: ["outlineColor", "outlineWidth"] }, ... }
 //
 // Colour ramps (cmocean and Scientific colour maps, src/shared/ramp.js):
 // - A continuous layer lists a `colormap` prop ({ type: "colormap" }); it's
@@ -70,6 +79,8 @@ import { effective, deriveOf, OPS } from "../shared/resolve.js";
 import { arcgisPick, readLayer, setLive, getLive, mapLayers } from "../arcgis.js";
 import { rampSteps, rampCss } from "../shared/ramp.js";
 import { reverseKeyOf, rampEdits, rampValueOf } from "../ramp-picker.js";
+import { toSVG, SHAPES } from "../shared/symbol.js";
+import { openSymbolEditor } from "../symbol-editor.js";
 
 const DERIVE_DEFAULT = { lighten: 0.25, scale: 1.25, offset: 1 };
 const DERIVE_RANGE = {
@@ -136,7 +147,149 @@ export const symbologyMode = {
       const def = node.layer.props[rp];
       return rampCss(node.obj[rp], !!node.obj[reverseKeyOf(rp, def)], node.obj.steps ?? 0);
     };
-    const swatchEl = (sw) => h("span", { class: "ed-swatch", "data-ramp": sw.startsWith("linear-gradient") || null, style: `background:${sw}` });
+    // A swatch shaped by geometry: a dot, a stroke or a filled square. Ramps stay a gradient bar.
+    const geometryOf = (layer) => {
+      const g = layer?.geometry ?? layer?.layer?.geometryType ?? layer?.geometryType;
+      return g === "polyline" ? "line" : g === "multipoint" ? "point" : g;
+    };
+    const swatchEl = (sw, geom) => {
+      if (sw.startsWith("linear-gradient") || !["point", "line", "polygon"].includes(geom)) {
+        return h("span", { class: "ed-swatch", "data-ramp": sw.startsWith("linear-gradient") || null, style: `background:${sw}` });
+      }
+      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      svg.setAttribute("viewBox", "0 0 16 16");
+      svg.setAttribute("class", "ed-geom");
+      svg.setAttribute("aria-hidden", "true");
+      svg.innerHTML = geom === "point" ? `<circle cx="8" cy="8" r="5.5" fill="${sw}" stroke="rgb(255 255 255 / 0.6)"/>`
+        : geom === "line" ? `<path d="M2 12 C6 12 10 4 14 4" fill="none" stroke="${sw}" stroke-width="2.5" stroke-linecap="round"/>`
+          : `<rect x="2.5" y="2.5" width="11" height="11" rx="1" fill="${sw}" fill-opacity="0.75" stroke="${sw}" stroke-width="1.5"/>`;
+      return svg;
+    };
+    // A level with no colour of its own: the geometry's outline, muted
+    const blankGeom = (geom, depth) => {
+      if (!["point", "line", "polygon"].includes(geom)) return icon(depth ? "dot" : "layers", 14);
+      const svg = swatchEl("none", geom);
+      svg.querySelector("*").setAttribute("stroke", "currentColor");
+      svg.classList.add("ed-geom-blank");
+      return svg;
+    };
+
+    // ---- layered symbols
+    const symbolProp = (layer) => Object.keys(layer.props ?? {}).find((p) => layer.props[p]?.type === "symbol");
+    const iconsObj = () => ui.options.icons?.module?.ICONS ?? null;
+    const symbolOf = (node) => { const sp = symbolProp(node.layer); return sp ? value(node, sp) : undefined; };
+    const symbolEl = (node, box = 16) => {
+      const sym = symbolOf(node);
+      if (!sym?.layers?.length) return null;
+      const span = h("span", { class: "ed-sympreview", style: `width:${box}px;height:${box}px` });
+      span.innerHTML = toSVG(sym, { color: (node.layer.props.color ? value(node, "color") : undefined) ?? "#8a8f98", icons: iconsObj() ?? {}, geometry: geometryOf(node.layer), box });
+      return span;
+    };
+    let symWin = null;   // { key, win }
+    function symbolCtx(node) {
+      const sp = symbolProp(node.layer);
+      const path = [...node.path, sp];
+      let from = null;
+      for (let p = node.parent; p; p = p.parent) if (p.obj[sp] !== undefined) { from = p; break; }
+      return {
+        title: node.label,
+        geometry: geometryOf(node.layer),
+        get: () => value(node, sp),
+        own: () => node.obj[sp] !== undefined,
+        parent: () => (node.parent ? value(node.parent, sp) : undefined),
+        inheritedFrom: node.parent && (from || node.parent.desc.own?.includes(sp) || inheritable(node, sp)) ? (from ?? node.parent).label : null,
+        classColor: () => (node.layer.props.color ? value(node, "color") : undefined),
+        icons: iconsObj(),
+        live: (sym) => { cfg.set(node.file, path, sym); cfg.refreshApp(); },
+        commit: (label, to, from_) => cfg.commit(`${node.label} ${label}`, [{ file: node.file, path, from: from_, to }]),
+      };
+    }
+    function openSymbol(node) {
+      const key = `${node.file}|${pathText(node.path)}`;
+      symWin?.win.close();
+      const win = openSymbolEditor(ui, symbolCtx(node), { onClose: () => { if (symWin?.win === win) symWin = null; } });
+      symWin = { key, win };
+    }
+    function refreshSymbolWindow() {
+      if (!symWin) return;
+      const node = allNodes(tree()).find((n) => `${n.file}|${pathText(n.path)}` === symWin.key);
+      if (!node) { symWin.win.close(); return; }
+      symWin.win.refresh(symbolCtx(node));
+    }
+    // Simple symbols to start from, by geometry; the level's outline values carry over
+    function presets(node) {
+      const geom = geometryOf(node.layer);
+      const v = (p, d) => (node.layer.props[p] ? value(node, p) ?? d : d);
+      const stroke = v("outlineColor", "#ffffff"), strokeWidth = v("outlineWidth", 1);
+      if (geom === "line") {
+        return [["Solid", null], ["Dashed", [6, 3]], ["Dotted", [1, 3]]].map(([label, dash]) => ({
+          label, symbol: { layers: [{ type: "stroke", color: "#888888", width: 2, ...(dash ? { dash } : {}), classColor: true }] },
+        }));
+      }
+      if (geom === "polygon") {
+        const outline = { type: "stroke", color: stroke, width: strokeWidth };
+        return [
+          { label: "Solid", symbol: { layers: [outline, { type: "fill", color: "#888888", opacity: v("fillOpacity", 0.5), classColor: true }] } },
+          { label: "Outline", symbol: { layers: [{ type: "stroke", color: "#888888", width: Math.max(1, strokeWidth), classColor: true }] } },
+          { label: "Hatch", symbol: { layers: [outline, { type: "fill", color: "#888888", hatch: { angle: 45, spacing: 6, width: 1 }, classColor: true }] } },
+        ];
+      }
+      return Object.keys(SHAPES).map((k) => ({
+        label: k.replace(/-/g, " ").replace(/^\w/, (c) => c.toUpperCase()),
+        symbol: { layers: [{ icon: `shape/${k}`, size: 12, fill: "#888888", stroke, strokeWidth, classColor: "fill" }] },
+      }));
+    }
+    let menu = null;
+    const closeMenu = () => { menu?.remove(); menu = null; };
+    function openPresets(node, anchor) {
+      closeMenu();
+      const sp = symbolProp(node.layer);
+      const set = (label, to) => {
+        closeMenu();
+        cfg.commit(`${node.label} symbol: ${label.toLowerCase()}`, [{ file: node.file, path: [...node.path, sp], to }]);
+      };
+      const item = (label, sym) => {
+        const sw = h("span", { class: "ed-sympreview", style: "width:20px;height:20px" });
+        if (sym) sw.innerHTML = toSVG(sym, { color: "#8a8f98", geometry: geometryOf(node.layer), box: 20 });
+        return h("button", { type: "button", role: "menuitem", class: "ed-menu-item", onclick: () => set(label, sym ?? undefined) }, sw, label);
+      };
+      menu = h("div", { class: "ed-menu", role: "menu", "aria-label": "Simple symbols" },
+        node.obj[sp] !== undefined ? item("Default", null) : null,
+        presets(node).map((p) => item(p.label, p.symbol)));
+      ui.root.append(menu);
+      const r = anchor.getBoundingClientRect();
+      menu.style.left = `${r.left}px`;
+      menu.style.top = `${Math.min(r.bottom + 4, innerHeight - menu.offsetHeight - 8)}px`;
+      const away = (e) => { if (!e.composedPath().includes(menu) && !e.composedPath().includes(anchor)) { closeMenu(); removeEventListener("pointerdown", away, true); } };
+      addEventListener("pointerdown", away, true);
+      menu.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.stopPropagation(); closeMenu(); anchor.focus(); } });
+      menu.querySelector("button")?.focus();
+    }
+    function symbolRow(node) {
+      const sp = symbolProp(node.layer);
+      if (!sp || !(node.desc.own ?? []).includes(sp)) return null;
+      const box = h("button", { type: "button", class: "ed-symrow-box", title: "Simple symbols", "aria-label": "Simple symbols", "aria-haspopup": "menu" },
+        symbolEl(node, 36) ?? h("span", { class: "ed-sympreview ed-sympreview-empty", style: "width:36px;height:36px" }));
+      box.addEventListener("click", () => (menu ? closeMenu() : openPresets(node, box)));
+      return h("div", { class: "ed-symrow" }, box,
+        h("span", { class: "ed-field-label ed-symrow-text" }, "Symbol"),
+        h("button", { type: "button", class: "ed-btn", onclick: () => openSymbol(node) }, "Edit"));
+    }
+
+    // Groups in the layer tree folded away (remembered)
+    const FOLD_KEY = "carto-dev-editor:symbology-folded";
+    const folded = new Set(JSON.parse(localStorage.getItem(FOLD_KEY) || "[]"));
+    const toggleFold = (key) => {
+      if (folded.has(key)) folded.delete(key); else folded.add(key);
+      localStorage.setItem(FOLD_KEY, JSON.stringify([...folded]));
+      render();
+    };
+    // A tree line: the fold toggle (for a level with children), then the row
+    const treeLine = (key, depth, hasKids, rowEl) => h("div", { class: "ed-tree-line", style: `--depth:${depth}` },
+      hasKids
+        ? h("button", { type: "button", class: "ed-icon-btn ed-fold", "aria-expanded": String(!folded.has(key)), "aria-label": folded.has(key) ? "Open" : "Fold", onclick: () => toggleFold(key) }, icon("next", 12))
+        : h("span", { class: "ed-fold" }),
+      rowEl);
 
     // ---- layers read live from the ArcGIS view (not registered)
     function liveLayers() {
@@ -160,25 +313,29 @@ export const symbologyMode = {
       const row = (node, depth) => {
         const sw = swatchOf(node);
         const n = ownCount(node);
+        const geom = geometryOf(node.layer);
+        const key = `${node.file}|${pathText(node.path)}`;
         return [
-          h("button", {
-            type: "button", class: "ed-tree-row", style: `padding-left:${8 + depth * 16}px`, onclick: () => show(node),
-          },
-          sw ? swatchEl(sw) : icon(depth ? "dot" : "layers", 14),
-          h("span", { class: "ed-tree-label" }, node.label),
-          n ? h("span", { class: "ed-tag", title: "Properties this level sets or derives itself" }, `own ${n}`) : null,
-          icon("next", 14)),
-          ...node.children.flatMap((c) => row(c, depth + 1)),
+          treeLine(key, depth, node.children.length > 0, h("button", { type: "button", class: "ed-tree-row", onclick: () => show(node) },
+            symbolEl(node) ?? (sw ? swatchEl(sw, geom) : blankGeom(geom, depth)),
+            h("span", { class: "ed-tree-label" }, node.label),
+            n ? h("span", { class: "ed-tag", title: "Properties this level sets or derives itself" }, `own ${n}`) : null,
+            icon("next", 14))),
+          ...(folded.has(key) ? [] : node.children.flatMap((c) => row(c, depth + 1))),
         ];
       };
       const live = liveLayers();
-      const liveRow = (n, depth) => [
-        h("button", { type: "button", class: "ed-tree-row", style: `padding-left:${8 + depth * 16}px`, onclick: () => showLive(n) },
-          n.swatch ? h("span", { class: "ed-swatch", style: `background:${n.swatch}` }) : icon(depth ? "dot" : "layers", 14),
-          h("span", { class: "ed-tree-label" }, n.label),
-          icon("next", 14)),
-        ...n.children.flatMap((c) => liveRow(c, depth + 1)),
-      ];
+      const liveRow = (n, depth) => {
+        const key = `live|${n.layer.id}|${liveKey(n)}`;
+        const geom = geometryOf(n.layer);
+        return [
+          treeLine(key, depth, n.children.length > 0, h("button", { type: "button", class: "ed-tree-row", onclick: () => showLive(n) },
+            n.swatch ? swatchEl(n.swatch, geom) : blankGeom(geom, depth),
+            h("span", { class: "ed-tree-label" }, n.label),
+            icon("next", 14))),
+          ...(folded.has(key) ? [] : n.children.flatMap((c) => liveRow(c, depth + 1))),
+        ];
+      };
       return [
         h("div", { class: "ed-rows ed-tree" }, tree().flatMap((n) => row(n, 0))),
         live.length
@@ -204,7 +361,7 @@ export const symbologyMode = {
         n.children.length
           ? [h("h3", { class: "ed-section-title" }, `Classes (${n.children.length})`),
             h("div", { class: "ed-rows" }, n.children.map((c) => h("button", { type: "button", class: "ed-tree-row", onclick: () => showLive(c) },
-              c.swatch ? h("span", { class: "ed-swatch", style: `background:${c.swatch}` }) : icon("dot", 14),
+              c.swatch ? swatchEl(c.swatch, geometryOf(c.layer)) : blankGeom(geometryOf(c.layer), 1),
               h("span", { class: "ed-tree-label" }, c.label), icon("next", 14))))]
           : null,
         h("div", { class: "ed-actions-row" }, h("button", { type: "button", class: "ed-btn", onclick: copy }, "Copy renderer JSON")),
@@ -215,7 +372,9 @@ export const symbologyMode = {
       const own = node.desc.own ?? [];
       const isRamp = (p) => node.layer.props[p]?.type === "colormap";
       const reverseKeys = new Set(own.filter(isRamp).map((p) => reverseKeyOf(p, node.layer.props[p])));
-      const fields = own.filter((p) => !reverseKeys.has(p)).map((prop) => (isRamp(prop) ? rampField(node, prop, node.layer.props[prop]) : field(node, prop)));
+      const sp = symbolProp(node.layer);
+      const replaced = new Set(sp && symbolOf(node)?.layers?.length ? node.layer.props[sp].replaces ?? [] : []);
+      const fields = own.filter((p) => !reverseKeys.has(p) && p !== sp && !replaced.has(p)).map((prop) => (isRamp(prop) ? rampField(node, prop, node.layer.props[prop]) : field(node, prop)));
       // Discrete classes with their own colours: a ramp to set them from
       const classColours = node.children.length && node.desc.children?.own?.includes("color");
       const autoRamp = classColours && !own.some(isRamp)
@@ -228,6 +387,7 @@ export const symbologyMode = {
           ? h("nav", { class: "ed-crumbs" }, crumbs.map((p, i) => [i ? h("span", { class: "ed-crumb-sep" }, "›") : null,
             h("button", { type: "button", class: "ed-crumb", onclick: () => show(p) }, p.label)]))
           : null,
+        symbolRow(node),
         ...fields,
         autoRamp,
         node.children.length
@@ -236,7 +396,7 @@ export const symbologyMode = {
               const sw = swatchOf(c);
               const n = ownCount(c);
               return h("button", { type: "button", class: "ed-tree-row", onclick: () => show(c) },
-                sw ? swatchEl(sw) : icon("dot", 14),
+                symbolEl(c) ?? (sw ? swatchEl(sw, geometryOf(c.layer)) : blankGeom(geometryOf(c.layer), 1)),
                 h("span", { class: "ed-tree-label" }, c.label),
                 n ? h("span", { class: "ed-tag" }, `own ${n}`) : null,
                 icon("next", 14));
@@ -477,8 +637,10 @@ export const symbologyMode = {
         ui.highlight.hide();
         document.documentElement.style.cursor = "";
         popup = null;
+        symWin?.win.close();
+        closeMenu();
       },
-      refresh: render,
+      refresh: () => { render(); refreshSymbolWindow(); },
     };
   },
 };

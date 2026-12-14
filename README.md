@@ -24,6 +24,7 @@ export default defineConfig({
       config: ["src/config.js"],  // modules whose values Symbology and Global settings may set
       // fonts: { dir: "src/fonts", sheet: "src/fonts.css" },   // where installed Google Fonts go (these are the defaults)
       // claude: { model: "sonnet", effort: "low" },   // options for the AI requests (default: Claude Code's own settings)
+      // icons: "src/icons.js",   // where the symbol editor copies the icons symbols use (ArcGIS layered symbols)
     }),
   ],
 });
@@ -38,6 +39,8 @@ That's all Copy, Style and Global settings need. The AI features (Ask Claude in 
 - **Ignore its own map clicks and hovers while a mode is on**: `document.body.dataset.devEditorMode` is set then (e.g. `"copy"`).
 - **Keep its look in the config modules**, read when drawing, and redraw in one function (`refresh`), so the editor can change a value and call it.
 - **Draw symbol hierarchies with the resolver.** Copy `src/shared/resolve.js` into the app (it has no dependencies, so builds never depend on the editor) and work out each property with `effective([layer, group, cls], "color", { color: "lighten" })`.
+- **Draw layered symbols (ArcGIS).** Set the plugin's `icons` option, copy `src/shared/symbol.js` into the app, and give a layer entry a prop of type `symbol` (listed in `own` at each level, like any prop). Draw a class with `toCIM(effective(chain, "symbol"), { color, size, opacity, icons: ICONS })`, importing `ICONS` from the icons module, and show it in a legend with `toSVG(...)`. Keep the simple symbol as the fallback for levels with no symbol.
+- **Say what each layer draws:** `geometry: "point" | "line" | "polygon"` on a layer entry (ArcGIS layers are read from the layer), so the tree shows the right swatches.
 - **Draw continuous data with the colour ramps.** Copy `src/shared/ramp.js` and `src/shared/colormaps.js` into the app (no dependencies) and keep each ramp in config as `colormap: "scm/lajolla", reverseColormap: false`, plus `rampMin`, `rampMax` and `scale` (linear, log or sqrt) for a continuous layer. Draw with `rampAt(cfg.colormap, position(value, cfg), cfg.reverseColormap)`, `rampStops(cfg)` (ArcGIS colour visual variables) or `rampBytes()` (a WebGL lookup texture). Discrete classes need nothing new: Symbology writes their colours.
 - **Name its main settings.** As each feature is added, add the few config values that change its look most to `main` in the `settings` registration (a fog feature: its density, not its near and far clip). The rest stay a + away in Global settings, so the panel stays short as the config grows.
 - **Register what only it knows** from a dev-only import, so none of it reaches a build:
@@ -95,7 +98,7 @@ Drag the toolbar by its grip; it remembers where you put it. Drag a panel by its
 
 ### Symbology mode
 
-- Opens the layer tree: every layer and its levels (layer → group → class, as deep as the config goes), with swatches and an **own** count where a level sets its own values. Click a feature on the map to jump to its class (the app's `pick`). The map still pans and zooms.
+- Opens the layer tree: every layer and its levels (layer → group → class, as deep as the config goes), with an **own** count where a level sets its own values. Swatches are drawn for what the layer draws (a dot, a line or a filled shape), or as the level's symbol when it has one. The arrow by a level folds its children away (remembered). Click a feature on the map to jump to its class (the app's `pick`). The map still pans and zooms.
 - A level's property can **inherit** the level above's value, **derive** it (a lighter or darker colour, a scaled size), or set its **own**. Editing a level changes everything below it that inherits or derives.
 - Each finished change (slider released, colour picked) applies live and is one undo step. Saving writes into the config file, adding or removing keys as needed.
 
@@ -110,6 +113,14 @@ The registration format is documented at the top of `src/modes/symbology.js`, an
 - Global settings shows the same picker for any config value that's a ramp id.
 
 To update the ramps to the libraries' latest releases, run `npm run colormaps`: it downloads both packages from PyPI into a temporary folder (needs Python with pip) and rebuilds `src/shared/colormaps.js`. Copy the new file into apps that use it.
+
+**Layered symbols.** A level whose layer has a `symbol` prop shows a **Symbol** row at the top of its settings. Click its swatch to pick a simple symbol (circle, square, pin… or, for polygons, solid, outline, hatch), or **Edit** to open the symbol editor beside the panel. The format is documented at the top of `src/shared/symbol.js`, and drawn as [CIM symbols](https://developers.arcgis.com/javascript/latest/api-reference/esri-symbols-CIMSymbol.html) in 2D and 3D.
+
+- A symbol is a stack of layers, top first: for points, shapes and icons (size, offset, rotation, fill, stroke, each with its opacity); for lines and polygons, strokes (width, dashes, ends), fills and hatches. Add, hide, remove and reorder layers (drag a row, or its arrow).
+- **Inherits class colour** picks the one part that each class draws in its own colour: a house icon's fill, or the circle behind it (a marker's fill, stroke or both). Classes below then only need their colour.
+- A symbol is inherited like any other value, so one on the layer covers every class until a level sets its own. The class size scales the symbol so its largest marker is that size. While a level has a symbol, the simple-symbol fields it makes moot (the prop's `replaces`) are hidden.
+- **Icons:** built-in shapes, [Calcite Point Symbols](https://developers.arcgis.com/calcite-design-system/icons/?library=Point%20Symbols) and [Pinhead](https://pinhead.ink/), each its own tab, listed by category or A–Z, with search, in a window of its own. **Uploaded** takes an SVG of your own (its shapes and transforms become one path, in one colour).
+- Choosing an icon copies it into the icons module (`src/icons.js`), so the app never fetches an icon. A library's index is downloaded the first time its tab opens and kept in `node_modules/.cache/carto-dev-editor/`. Nothing updates by itself: **Check for updates** fetches the library again and says what's new, changed or removed, and **Update N icons in use** brings changed icons in the project up to the new version.
 
 **Other layers (live only).** Layers on an ArcGIS view that no entry covers are read from their renderers (unique values with or without groups, class breaks, simple) and listed under their own heading, with colour, opacity, size and outline controls. There's no config behind them, so their edits apply live but aren't staged or saved, and the next app redraw replaces them. **Copy renderer JSON** keeps a result. Clicking one of their features opens its class.
 
@@ -170,6 +181,7 @@ Each staged edit remembers the value it replaced. If the file changed since the 
 server/vite.js       Vite plugin: injects the editor, serves /__dev-editor/ requests, skips reloads for its own writes
 server/handlers.js   applies a batch of edits to the listed files
 server/js-source.js  finds and rewrites values in JS source by path, keeping formatting and comments
+server/icons.js      the icon libraries (index, cache, updates) and the project's icons module
 server/prefs.js      the project's editor preferences (.dev-editor.json): which Global settings show
 server/ai.js         the AI requests (Ask Claude, Proofread): what Claude is told, the answer schemas, checks
 server/claude.js     runs Claude Code headless for them
@@ -184,6 +196,10 @@ src/modes/settings.js   Global settings mode (and its registration format)
 src/modes/performance.js  Performance mode (and its registration format)
 src/perf-probe.js    frame and long task timing from page load (loaded before the app)
 src/ramp-picker.js   the colour ramp field
+src/shared/symbol.js layered symbols: shapes, SVG paths to CIM rings, toCIM and toSVG; apps copy this file
+src/symbol-editor.js the symbol editor window
+src/icon-picker.js   the icon picker (shapes, libraries, uploads)
+src/svg-upload.js    an uploaded SVG as one path
 src/shared/ramp.js   colour ramps: colours, positions on a scale, stops, gradients; apps copy this file
 src/shared/colormaps.js  cmocean and Scientific colour maps, 64 stops each (generated); apps copy this file
 scripts/build-colormaps.py  downloads both ramp libraries and rebuilds colormaps.js (npm run colormaps)
@@ -202,10 +218,11 @@ server/fonts.js      the Google Fonts list, and installing a family self-hosted
 src/shared/selector.js  selector normalisation shared by the page and the server
 server/css-source.js finds and rewrites style rules by selector and occurrence
 src/arcgis.js        ArcGIS hit-test picking and renderer reading for Symbology
-samples/arcgis       ArcGIS sample: 2D map (index.html) and 3D scene (scene.html); unique-value groups, class breaks,
-                     continuous points (colour visual variable) and an elevation raster (MediaLayer canvas)
-samples/webgl        three.js sample: terrain as an elevation raster on a ramp texture, fat lines, point classes,
-                     continuous points, lighting
+samples/arcgis       ArcGIS sample: 2D map (index.html) and 3D scene (scene.html); unique-value groups with layered
+                     symbols, polygon districts, class breaks, continuous points (colour visual variable) and an
+                     elevation raster (MediaLayer canvas)
+samples/webgl        three.js sample: terrain as an elevation raster on a ramp texture, fat lines, point classes with
+                     fill and outline opacity, polygon zones draped on the terrain, continuous points, lighting
 test/                node --test
 ```
 
@@ -237,5 +254,6 @@ npm test
 2. ~~Style mode: pick an element, edit the stylesheet rules that style it~~
 3. ~~Symbology and tunables for WebGL maps, with a symbol hierarchy (inherit, override, derive)~~
 4. ~~ArcGIS adapter (read renderers automatically) and a map/scene settings mode (basemap, lighting)~~
-5. A Claude skill and CLAUDE.md rules for adding the editor to new projects and growing it with features
+5. Layered symbols drawn in WebGL (the same format as ArcGIS's)
+6. A Claude skill and CLAUDE.md rules for adding the editor to new projects and growing it with features
 6. ~~Prompting Claude from the editor: proofread a block, request changes to one element~~

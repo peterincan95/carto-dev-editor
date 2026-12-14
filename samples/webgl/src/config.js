@@ -42,8 +42,11 @@ export const CONFIG = {
 
   // Sites: points classed by kind
   sites: {
-    size: 9,                // px
+    size: 9,                // px, outline included
+    fillOpacity: 1,
     outlineColor: "#111111",
+    outlineWidth: 1.5,      // px
+    outlineOpacity: 1,
     classes: [
       { id: "base", color: "#ee5253", size: 14 },
       { id: "outpost", color: "#feca57" },
@@ -68,7 +71,23 @@ export const CONFIG = {
     rampMin: 3,
     rampMax: 300,
     size: 5,                  // px
-    opacity: 0.9,
+    opacity: 0.9,             // of the fill
+    outlineColor: "#111111",
+    outlineWidth: 0,          // px
+    outlineOpacity: 1,
+  },
+
+  // Zones: polygons classed by kind, draped on the terrain
+  zones: {
+    fillOpacity: 0.3,
+    outlineColor: "#ffffff",
+    outlineWidth: 1.5,        // px
+    outlineOpacity: 0.8,
+    classes: [
+      { id: "permit", color: "#a29bfe" },
+      { id: "closed", color: "#ff7675", fillOpacity: 0.45 },
+      { id: "study", color: "#55efc4" },
+    ],
   },
 
   // Animation

@@ -8,7 +8,7 @@ import { setRich } from "./rich.js";
 import { CONFIG } from "./config.js";
 import { basemapOf, showsBasemap } from "./basemap.js";
 import { makePoints } from "./data.js";
-import { pointClasses, pointRenderer, editorLayers } from "./symbology.js";
+import { symbolSvg, pointClasses, pointRenderer, editorLayers } from "./symbology.js";
 
 // ---------------------------------------------------------------- copy
 
@@ -31,8 +31,9 @@ function renderLegend() {
     li.querySelector(".legend-group").textContent = STRINGS.legend.groups[g.id];
     li.querySelector("ul").append(...classes.filter((k) => k.group === g).map((k) => {
       const item = document.createElement("li");
-      item.innerHTML = `<span class="swatch swatch-point"></span><span></span>`;
-      item.firstChild.style.background = k.color;
+      const svg = symbolSvg(k);
+      item.innerHTML = svg ? `<span class="swatch swatch-symbol">${svg}</span><span></span>` : `<span class="swatch swatch-point"></span><span></span>`;
+      if (!svg) item.firstChild.style.background = k.color;
       item.lastChild.textContent = STRINGS.legend.classes[k.cls.id];
       return item;
     }));
