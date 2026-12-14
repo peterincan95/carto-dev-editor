@@ -65,3 +65,24 @@ test("custom scale: a monotone curve through the points, inverted by valueAt", a
   const lin = { rampMin: 0, rampMax: 50, scale: "linear" };
   for (const v of [5, 25, 40]) assert.ok(Math.abs(position(v, lin) - position(v, { ...lin, scale: "custom", curve: [[0, 0], [1, 1]] })) < 1e-9);
 });
+
+test("custom gradients: exact at their stops, blended in OKLab, reversible", async () => {
+  const { isGradient, gradientStops, rampAt, rampSteps, rampCss, rampBytes, rampStops } = await import("../src/shared/ramp.js");
+  const g = [[0, "#000000"], [0.4, "#FF0000"], [1, "#ffffff"]];
+  assert.ok(isGradient(g));
+  assert.ok(!isGradient("scm/batlow") && !isGradient([[0, "#000"]]) && !isGradient([[0, "red"], [1, "#ffffff"]]));
+  assert.equal(rampAt(g, 0), "#000000");
+  assert.equal(rampAt(g, 0.4), "#ff0000");
+  assert.equal(rampAt(g, 1), "#ffffff");
+  assert.equal(rampAt(g, 0, true), "#ffffff");
+  assert.equal(rampAt(g, 0.6, true), "#ff0000");
+  // OKLab: the black–red midpoint is darker red, not a muddy grey
+  const [r, gg, b] = [1, 3, 5].map((i) => parseInt(rampAt(g, 0.2).slice(i, i + 2), 16));
+  assert.ok(r > 60 && gg < 20 && b < 20);
+  assert.equal(rampSteps(g, 3).length, 3);
+  assert.match(rampCss(g), /^linear-gradient\(to right, #000000/);
+  assert.equal(rampBytes(g, false, 8).length, 32);
+  assert.equal(rampStops({ colormap: g, rampMin: 0, rampMax: 10 }, 3)[2].color, "#ffffff");
+  // Stops cleaned: sorted, clamped, ends added
+  assert.deepEqual(gradientStops([[0.5, "#112233"], [0.2, "#445566"]]), [[0, "#445566"], [0.2, "#445566"], [0.5, "#112233"], [1, "#112233"]]);
+});

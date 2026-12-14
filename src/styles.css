@@ -510,7 +510,8 @@ select.ed-input { padding: 4px 6px; }
 }
 .ed-unit { color: var(--ed-muted); }
 .ed-swatch { width: 14px; height: 14px; border: 1px solid rgb(255 255 255 / 0.35); flex: none; }
-.ed-swatch[data-ramp] { width: 28px; }
+/* Ramps draw their edge as an inset shadow: under a border the gradient repeats, so the far end shows at the start */
+.ed-swatch[data-ramp] { width: 28px; border: 0; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.35); }
 
 /* Symbology: the tree, and where a value comes from */
 .ed-tree-row {
@@ -693,7 +694,7 @@ select.ed-input { padding: 4px 6px; }
 .ed-ramp-btn[aria-expanded="true"] svg { transform: rotate(90deg); }
 .ed-ramp-btn:disabled { cursor: default; opacity: 0.6; }
 .ed-ramp-label { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.ed-ramp-bar { display: block; height: 14px; border: 1px solid rgba(255, 255, 255, 0.18); }
+.ed-ramp-bar { display: block; height: 14px; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18); }
 .ed-ramp-bar[data-empty] { background: repeating-linear-gradient(135deg, var(--ed-surface) 0 6px, var(--ed-field) 6px 12px); }
 .ed-ramp-rev[aria-pressed="true"] { background: var(--ed-pressed); color: var(--ed-on-strong); }
 .ed-ramp-panel { display: flex; flex-direction: column; gap: 8px; padding: 8px; border: 1px solid var(--ed-border); background: var(--ed-bg); }
@@ -935,3 +936,29 @@ button.ed-childlist-head:hover { color: var(--ed-text); }
 .ed-curve-pt { fill: var(--ed-bg); stroke: var(--ed-text); stroke-width: 1.5; cursor: grab; }
 .ed-curve-pt:hover, .ed-curve-pt.is-focus, .ed-curve-pt:focus-visible { fill: var(--ed-strong); outline: none; }
 .ed-curve-axis { display: flex; justify-content: space-between; padding: 0 2%; font-size: 11px; }
+
+/* Custom gradients (gradient-editor.js) */
+.ed-ramp-custom:empty { display: none; }
+.ed-grad { display: flex; flex-direction: column; gap: 0; margin-top: 2px; }
+.ed-grad-bar { height: 22px; box-shadow: inset 0 0 0 1px var(--ed-border); cursor: copy; touch-action: none; }
+.ed-grad-track { position: relative; height: 18px; margin: 0 1px; }
+.ed-grad-handle {
+  position: absolute;
+  top: 1px;
+  width: 14px;
+  height: 17px;
+  margin-left: -7px;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: grab;
+  touch-action: none;
+}
+.ed-grad-handle:focus-visible { outline: none; }
+.ed-grad-handle svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.ed-grad-handle polygon { fill: var(--c); stroke: var(--ed-muted); stroke-width: 1; stroke-linejoin: round; }
+.ed-grad-handle[aria-pressed="true"] polygon { stroke: var(--ed-strong); stroke-width: 2; }
+.ed-grad-handle:focus-visible polygon { stroke: var(--ed-signal); stroke-width: 2; }
+.ed-grad-handle[data-gone] { opacity: 0.3; }
+.ed-grad-stop { margin-top: 6px; }
+.ed-grad-place { width: 64px; flex: none; }

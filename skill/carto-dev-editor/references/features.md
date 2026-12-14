@@ -66,6 +66,8 @@ Decide this first for every value a feature adds, and err towards Symbology:
   `scale` in its config, drawn with the copied `ramp.js`. The scale prop is
   `{ type: "scale" }`, so it offers a custom curve; pass the whole config
   object to `position()` / `rampStops()` so the `curve` key goes along.
+  `colormap` may hold a custom gradient (its stops) instead of an id: always
+  pass it to the `ramp.js` functions, never look it up in `COLORMAPS`.
 - Layered symbols: a `symbol` prop (with `replaces`), the plugin's `icons`
   option, and the copied `symbol.js`: `toCIM` for ArcGIS; `drawMarkers`,
   `fillPolygon` and `strokeLayers` for WebGL. Keep the simple symbol as the

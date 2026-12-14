@@ -5,6 +5,7 @@
 // Closing the panel or leaving the mode rejects what's left. An instruction
 // with any part beyond these settings gets no edits, and a note pointing to
 // where it can be done. server/ai.js (ai-settings) has what Claude is told.
+import { rampCss } from "./shared/ramp.js";
 import { h, icon, iconButton, aiRequest, outOfScopeNote } from "./ui.js";
 import { humanize, pathText } from "./config.js";
 
@@ -105,6 +106,7 @@ export function createSettingsAsk(ctx) {
   }
 
   const valueEl = (s, v) => {
+    if (s.def.type === "colormap" && v != null) return h("span", { class: "ed-sugg-value" }, h("span", { class: "ed-swatch", "data-ramp": "", style: `background:${rampCss(v)}` }), Array.isArray(v) ? "Custom gradient" : v);
     if (s.def.type === "color") return h("span", { class: "ed-sugg-value" }, h("span", { class: "ed-swatch", style: `background:${v}` }), v);
     const t = typeof v === "object" ? JSON.stringify(v) : String(v);
     return h("span", { class: "ed-sugg-value" }, t.length > 40 ? `${t.slice(0, 40)}…` : t);

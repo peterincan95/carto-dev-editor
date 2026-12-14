@@ -59,7 +59,7 @@ How to answer:
 - Do what the instruction asks, and nothing else. Leave every value you weren't asked to change.
 - Return each change as { level, prop, value }: a level's id, a property that level lists, and the new value as JSON text ("#3a7bd5", 0.6, true, "scm/batlow"). Leave out values you don't change.
 - Set a value at the highest level it should apply to, so the levels below inherit it, unless they must differ. value "null" removes a level's own value so it inherits again (only where the level is marked as able to inherit).
-- Keep values in the property's range and options. Colours are 6-digit hex. Colour ramps must be one of the ramp ids given.
+- Keep values in the property's range and options. Colours are 6-digit hex. Colour ramps must be one of the ramp ids given, or a custom gradient: [[place, "#rrggbb"], ...], places 0 to 1 in ascending order from 0 to 1, 2 to 16 stops, blended evenly between them; use one only when asked for colours no listed ramp has.
 - Symbols (type symbol) are layered: { "layers": [ ...top first ] }.
   Point layers are markers: { "icon": "shape/circle", "size": 12, "offsetX": 0, "offsetY": 0, "rotation": 0, "fill": "#hex", "fillOpacity": 1, "stroke": "#hex", "strokeWidth": 1, "strokeOpacity": 1, "classColor": "fill" }. icon is a built-in shape (shape/<name>), an icon in the project, or a library icon from the list given; use only ids listed.
   Line and polygon layers: { "type": "stroke", "color": "#hex", "width": 1, "opacity": 1, "dash": [6, 3], "cap": "round" } and, for polygons, { "type": "fill", "color": "#hex", "opacity": 1 } or a hatch { "type": "fill", "color": "#hex", "hatch": { "angle": 45, "spacing": 6, "width": 1 } }.
@@ -74,7 +74,7 @@ const SETTINGS_SYSTEM = `You are helping a developer tune a web map app's settin
 How to answer:
 - Do what the instruction asks, and nothing else. Leave every value you weren't asked to change.
 - Return each change as { id, value }: a setting's id and its new value as JSON text ("#3a7bd5", 0.6, true, "topo-vector"). Leave out values you don't change.
-- Keep values in the setting's range and options. Colours are 6-digit hex. Colour ramps must be one of the ramp ids given. Date-times keep the form they have.
+- Keep values in the setting's range and options. Colours are 6-digit hex. Colour ramps must be one of the ramp ids given, or a custom gradient: [[place, "#rrggbb"], ...], places 0 to 1 in ascending order from 0 to 1, 2 to 16 stops, blended evenly between them; use one only when asked for colours no listed ramp has. Date-times keep the form they have.
 - summary: one or two plain sentences on what you changed and why, for the developer.
 ${scopeRule("the values of the settings given", "Global settings")}`;
 
@@ -254,6 +254,19 @@ function checkCurve(v) {
   return null;
 }
 
+// A custom gradient: [[place, "#rrggbb"], ...], places 0–1 ascending from 0 to 1, 2 to 16 stops
+function checkGradient(v) {
+  if (!Array.isArray(v) || v.length < 2 || v.length > 16) return "isn't a known colour ramp or a list of 2 to 16 stops";
+  let last = -Infinity;
+  for (const p of v) {
+    if (!Array.isArray(p) || p.length !== 2 || typeof p[0] !== "number" || p[0] < 0 || p[0] > 1 || typeof p[1] !== "string" || !/^#[0-9a-f]{6}$/i.test(p[1])) return "has a stop that isn't [place 0–1, \"#rrggbb\"]";
+    if (p[0] <= last) return "has stops out of order";
+    last = p[0];
+  }
+  if (v[0][0] !== 0 || v.at(-1)[0] !== 1) return "doesn't run from 0 to 1";
+  return null;
+}
+
 // A value Claude gave, checked against its property: { value } or { error }
 export function checkValue(def = {}, v, { known = () => false, count } = {}) {
   const t = def.type;
@@ -268,7 +281,11 @@ export function checkValue(def = {}, v, { known = () => false, count } = {}) {
   if (t === "boolean") return typeof v === "boolean" ? { value: v } : { error: "isn't true or false" };
   if (t === "select") return (def.options ?? []).includes(v) ? { value: v } : { error: "isn't one of the options" };
   if (t === "scale") return (def.options ?? RAMP_SCALES).includes(v) ? { value: v } : { error: "isn't a scale" };
-  if (t === "colormap") return RAMP_IDS.includes(v) ? { value: v } : { error: "isn't a known colour ramp" };
+  if (t === "colormap") {
+    if (typeof v === "string") return RAMP_IDS.includes(v) ? { value: v } : { error: "isn't a known colour ramp" };
+    const err = checkGradient(v);
+    return err ? { error: err } : { value: v.map(([t, c]) => [t, c.toLowerCase()]) };
+  }
   if (t === "symbol") return checkSymbol(v, known);
   if (t === "curve") { const err = checkCurve(v); return err ? { error: err } : { value: v }; }
   if (t === "basemap") return typeof v === "string" && v.trim() ? { value: v.trim() } : { error: "isn't a basemap" };

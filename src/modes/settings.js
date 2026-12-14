@@ -22,7 +22,7 @@
 //   boolean               checkbox
 //   key "basemap"         the common ArcGIS basemaps, or a basemap's portal item ID (32 hex characters)
 //   ISO date-time string  date, and hour of day (UTC)
-//   colour ramp id        the ramp picker ("scm/batlow"); a reverseColormap key beside colormap is its reverse button
+//   colour ramp id        the ramp picker ("scm/batlow", or a custom gradient's stops); a reverseColormap key beside colormap is its reverse button
 //   comment listing words that include the value ("sun or virtual") -> those words as a select
 // Labels come from keys ("sunAzimuth" -> "Sun azimuth"), hints from comments.
 //

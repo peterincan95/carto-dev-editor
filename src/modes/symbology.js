@@ -76,6 +76,8 @@
 //   rampMin, rampMax and scale too. A scale prop of type "scale" offers
 //   linear, log, sqrt and custom; custom opens the curve editor
 //   (src/curve-editor.js), which keeps its points in the curve key beside it.
+//   The ramp may be a custom gradient (its stops in the colormap key), made
+//   in the picker (src/ramp-picker.js, src/gradient-editor.js).
 // - Any level whose children have their own colour (discrete classes) gets a
 //   "Colour ramp" picker: choosing a ramp sets every child's colour from it,
 //   evenly spaced, as one undo step. The ramp is kept in the level's

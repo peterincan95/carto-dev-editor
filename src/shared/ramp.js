@@ -19,6 +19,12 @@
 //   rampAt(cfg.colormap, position(value, cfg), cfg.reverseColormap)  -> "#rrggbb"
 //
 // Discrete classes take evenly spaced colours: rampSteps(id, n, reverse).
+//
+// A custom gradient goes in the same key instead of an id: its stops,
+// [place (0–1), colour], from 0 to 1, blended in OKLab. Every function here
+// takes either.
+//
+//   colormap: [[0, "#0b1d3a"], [0.6, "#3fa7a0"], [1, "#f4e9c1"]],
 import { COLORMAPS } from "./colormaps.js";
 
 export { COLORMAPS };
@@ -73,10 +79,75 @@ const byId = new Map(COLORMAPS.map((m) => [m.id, m]));
 const parsed = new Map();   // id -> [[r, g, b], ...]
 
 /** The map for an id ({ id, name, library, type, stops }), or undefined */
-export const colormap = (id) => byId.get(id);
+export const colormap = (id) => (typeof id === "string" ? byId.get(id) : undefined);
 
-/** A map's stops as [r, g, b] (0–255), low to high; an unknown id gives the first map's */
+const HEX = /^#[0-9a-f]{6}$/i;
+
+/** Is a value a custom gradient: [[place, "#rrggbb"], ...], at least two stops? */
+export const isGradient = (v) => Array.isArray(v) && v.length >= 2
+  && v.every((s) => Array.isArray(s) && s.length === 2 && Number.isFinite(s[0]) && typeof s[1] === "string" && HEX.test(s[1]));
+
+/** A gradient's stops, cleaned: places kept 0–1, sorted, from 0 to 1 */
+export function gradientStops(v) {
+  const s = (isGradient(v) ? v : [[0, "#000000"], [1, "#ffffff"]])
+    .map(([t, c]) => [Math.max(0, Math.min(1, t)), c.toLowerCase()])
+    .sort((a, b) => a[0] - b[0]);
+  if (s[0][0] > 0) s.unshift([0, s[0][1]]);
+  if (s.at(-1)[0] < 1) s.push([1, s.at(-1)[1]]);
+  return s;
+}
+
+// sRGB <-> OKLab (Björn Ottosson), so a blend between two stops stays even in lightness
+const lin = (c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+const gam = (c) => (c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055);
+function toLab([r, g, b]) {
+  [r, g, b] = [r, g, b].map((v) => lin(v / 255));
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  return [0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s, 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s, 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s];
+}
+function fromLab([L, A, B]) {
+  const l = (L + 0.3963377774 * A + 0.2158037573 * B) ** 3;
+  const m = (L - 0.1055613458 * A - 0.0638541728 * B) ** 3;
+  const s = (L - 0.0894841775 * A - 1.291485548 * B) ** 3;
+  return [4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s, -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s, -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s]
+    .map((v) => Math.max(0, Math.min(255, gam(Math.max(0, Math.min(1, v))) * 255)));
+}
+const rgbOf = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+
+// A gradient's stops in OKLab, and its colour at t
+const labStops = new Map();
+function gradientAt(v, t) {
+  const key = JSON.stringify(v);
+  if (!labStops.has(key)) {
+    if (labStops.size > 200) labStops.clear();
+    labStops.set(key, gradientStops(v).map(([p, c]) => [p, toLab(rgbOf(c)), rgbOf(c)]));
+  }
+  const s = labStops.get(key);
+  let k = 0;
+  while (k < s.length - 2 && t > s[k + 1][0]) k++;
+  const [t0, a, ra] = s[k], [t1, b, rb] = s[k + 1];
+  const f = t1 > t0 ? Math.max(0, Math.min(1, (t - t0) / (t1 - t0))) : 1;
+  return f <= 0 ? ra : f >= 1 ? rb : fromLab(a.map((x, j) => x + (b[j] - x) * f));
+}
+
+// A gradient as 256 colours, like a built-in map's stops
+function gradientRgb(v) {
+  const key = JSON.stringify(v);
+  if (!parsed.has(key)) {
+    if (parsed.size > 200) parsed.clear();
+    parsed.set(key, Array.from({ length: 256 }, (_, i) => gradientAt(v, i / 255)));
+  }
+  return parsed.get(key);
+}
+
+/** A ramp's colours as [r, g, b] (0–255), low to high: a map's stops, or a gradient's; an unknown id gives the first map's */
 export function rampRgb(id, reverse = false) {
+  if (Array.isArray(id)) {
+    const rgb = gradientRgb(id);
+    return reverse ? rgb.slice().reverse() : rgb;
+  }
   const m = byId.get(id) ?? COLORMAPS[0];
   if (!parsed.has(m.id)) {
     const out = [];
@@ -91,6 +162,10 @@ const hex = (rgb) => `#${rgb.map((v) => Math.round(v).toString(16).padStart(2, "
 
 /** The colour at t (0–1, clamped) as [r, g, b] */
 export function rampRgbAt(id, t, reverse = false) {
+  if (Array.isArray(id)) {
+    const x = Math.max(0, Math.min(1, Number.isFinite(t) ? t : 0));
+    return gradientAt(id, reverse ? 1 - x : x);
+  }
   const rgb = rampRgb(id, reverse);
   const x = Math.max(0, Math.min(1, Number.isFinite(t) ? t : 0)) * (rgb.length - 1);
   const i = Math.min(Math.floor(x), rgb.length - 2), f = x - i;

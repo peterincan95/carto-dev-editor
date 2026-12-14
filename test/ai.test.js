@@ -85,6 +85,12 @@ test("ai-symbology: checks each value against its property, offers matching libr
   assert.doesNotMatch(prompt, /castle/);
   assert.equal(checkValue({ type: "number", min: 0, max: 4 }, 5).error, "is outside 0–4");
   assert.equal(checkValue({ type: "colormap" }, "scm/batlow").value, "scm/batlow");
+  assert.deepEqual(checkValue({ type: "colormap" }, [[0, "#ABCDEF"], [1, "#000000"]]).value, [[0, "#abcdef"], [1, "#000000"]]);
+  assert.ok(checkValue({ type: "colormap" }, [[0, "#abcdef"]]).error);
+  assert.ok(checkValue({ type: "colormap" }, [[0, "#abcdef"], [0.8, "#000000"]]).error);
+  assert.ok(checkValue({ type: "colormap" }, [[0, "#abcdef"], [0.6, "#111111"], [0.4, "#222222"], [1, "#000000"]]).error);
+  assert.ok(checkValue({ type: "colormap" }, [[0, "blue"], [1, "#000000"]]).error);
+  assert.ok(checkValue({ type: "colormap" }, "no/such").error);
   assert.match(symbologyPrompt({ instruction: "x", props: { c: { type: "colormap" } } }), /scm\/batlow/);
 });
 

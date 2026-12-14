@@ -12,7 +12,7 @@
 import { h, icon, iconButton, request, aiRequest, outOfScopeNote } from "./ui.js";
 import { humanize, pathText } from "./config.js";
 import { toSVG } from "./shared/symbol.js";
-import { curveAt } from "./shared/ramp.js";
+import { curveAt, rampCss } from "./shared/ramp.js";
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const MAX_LEVELS = 200;
@@ -185,6 +185,7 @@ export function createSymbologyAsk(ctx) {
   function valueEl(s, v, node) {
     if (s.def.type === "curve") return curveIcon(v);
     if (v === undefined) return h("span", { class: "ed-note" }, "inherit");
+    if (s.def.type === "colormap" && v != null) return h("span", { class: "ed-sugg-value" }, h("span", { class: "ed-swatch", "data-ramp": "", style: `background:${rampCss(v)}` }), Array.isArray(v) ? "Custom gradient" : v);
     if (s.def.type === "color") return h("span", { class: "ed-sugg-value" }, h("span", { class: "ed-swatch", style: `background:${v}` }), v);
     if (s.def.type === "symbol") {
       const span = h("span", { class: "ed-sympreview", style: "width:20px;height:20px" });
