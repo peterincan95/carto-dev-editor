@@ -4,6 +4,11 @@
 //                 the rules shown for it. Claude returns new bodies for the
 //                 rules it changes and any rules it adds; the editor shows
 //                 them as suggestions to accept or reject, per declaration.
+//   ai-symbology  Symbology mode's prompt: an instruction about one level of a
+//                 layer (layer, group or class) and the levels below it, with
+//                 each property's type and range. Claude returns new values;
+//                 the editor shows them as suggestions to accept or reject,
+//                 each live on the map until then.
 //   ai-proofread  Copy mode's Proofread: the strings in the popup. Claude
 //                 returns each one corrected (spelling, grammar, sentence
 //                 structure) plus notes on factual problems, which it doesn't
@@ -12,6 +17,14 @@
 // The instructions below are the guidelines Claude follows for these
 // requests. Answers are checked here before they reach the page.
 import path from "node:path";
+import { COLORMAPS } from "../src/shared/colormaps.js";
+import { SHAPES } from "../src/shared/symbol.js";
+
+// Both Ask Claude requests: an instruction outside what the editor may change
+// gets no edits at all (not even the parts it could do), and outOfScope says
+// what's outside; the editor shows it and points to the project's chat.
+const scopeRule = (what) => `
+Scope: you may only change ${what}. Before answering, check whether every part of the instruction can be done that way. If any part can't (it needs changes to code, markup, data, text, files, other layers or parts of the app, or anything else you weren't given), make no changes at all, not even the parts you could do: return empty change lists, put a short plain phrase naming what's outside your scope in outOfScope (for example "adding a new layer" or "changing the button's text"), and use summary for one sentence on what the request needs (the editor already says nothing was changed and where to ask). Otherwise outOfScope is "".`;
 
 const STYLE_SYSTEM = `You are helping a developer restyle a web page from an in-browser CSS editor. They picked one element and wrote an instruction about it. You get the element, the instruction, and the stylesheet rules that apply to it (each with an id, its selector, its file and its body as written in the source, comments included), plus rules that define the custom properties those rules use.
 
@@ -21,7 +34,22 @@ How to answer:
 - Prefer the project's custom properties (var(--...)) where one fits, and edit a variable's definition only when the instruction is about what the variable controls everywhere.
 - When no given rule is the right place (the change should only affect this element, or a state like :hover that has no rule yet), add a rule in newRules with a selector that targets the element precisely, in one of the listed files.
 - Write plain, valid CSS that browsers support today. No !important unless nothing else works. Bodies hold declarations only: no selectors or braces, except nested rules already in a body.
-- summary: one or two plain sentences on what you changed and why, for the developer. If the instruction can't be done in CSS, change nothing and say why there.`;
+- summary: one or two plain sentences on what you changed and why, for the developer.
+${scopeRule("CSS: the rule bodies given, and new rules in the listed stylesheets")}`;
+
+const SYMBOLOGY_SYSTEM = `You are helping a developer restyle a map's symbology from an in-browser editor. Its look lives in a config file as a hierarchy: a layer, its groups, their classes. A level without its own value for a property inherits the level above's. The developer picked one level and wrote an instruction about it. You get the instruction, the layer (what it draws: points, lines or polygons), the properties it has (type, range, options) and the levels you may change: the picked one and every level below it, each with an id, the properties it lists, its own values and the values it ends up with.
+
+How to answer:
+- Do what the instruction asks, and nothing else. Leave every value you weren't asked to change.
+- Return each change as { level, prop, value }: a level's id, a property that level lists, and the new value as JSON text ("#3a7bd5", 0.6, true, "scm/batlow"). Leave out values you don't change.
+- Set a value at the highest level it should apply to, so the levels below inherit it, unless they must differ. value "null" removes a level's own value so it inherits again (only where the level is marked as able to inherit).
+- Keep values in the property's range and options. Colours are 6-digit hex. Colour ramps must be one of the ramp ids given.
+- Symbols (type symbol) are layered: { "layers": [ ...top first ] }.
+  Point layers are markers: { "icon": "shape/circle", "size": 12, "offsetX": 0, "offsetY": 0, "rotation": 0, "fill": "#hex", "fillOpacity": 1, "stroke": "#hex", "strokeWidth": 1, "strokeOpacity": 1, "classColor": "fill" }. icon is a built-in shape (shape/<name>), an icon in the project, or a library icon from the list given; use only ids listed.
+  Line and polygon layers: { "type": "stroke", "color": "#hex", "width": 1, "opacity": 1, "dash": [6, 3], "cap": "round" } and, for polygons, { "type": "fill", "color": "#hex", "opacity": 1 } or a hatch { "type": "fill", "color": "#hex", "hatch": { "angle": 45, "spacing": 6, "width": 1 } }.
+  classColor marks the one part that takes each class's colour ("fill", "stroke" or "both" on a marker, true on a stroke or fill), so classes need only their colour. A level's size scales the whole symbol so its largest marker is that size.
+- summary: one or two plain sentences on what you changed and why, for the developer.
+${scopeRule("the listed properties of the levels given (the picked level and the levels below it)")}`;
 
 const PROOFREAD_SYSTEM = `You are proofreading the copy of a web app (its interface text) from an in-browser editor. You get one or more strings, each with an id.
 
@@ -35,9 +63,10 @@ How to answer:
 const STYLE_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["summary", "rules", "newRules"],
+  required: ["summary", "outOfScope", "rules", "newRules"],
   properties: {
     summary: { type: "string" },
+    outOfScope: { type: "string" },
     rules: {
       type: "array",
       items: { type: "object", additionalProperties: false, required: ["id", "body"], properties: { id: { type: "string" }, body: { type: "string" } } },
@@ -47,6 +76,23 @@ const STYLE_SCHEMA = {
       items: {
         type: "object", additionalProperties: false, required: ["selector", "file", "body"],
         properties: { selector: { type: "string" }, file: { type: "string" }, body: { type: "string" } },
+      },
+    },
+  },
+};
+
+const SYMBOLOGY_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["summary", "outOfScope", "changes"],
+  properties: {
+    summary: { type: "string" },
+    outOfScope: { type: "string" },
+    changes: {
+      type: "array",
+      items: {
+        type: "object", additionalProperties: false, required: ["level", "prop", "value"],
+        properties: { level: { type: "string" }, prop: { type: "string" }, value: { type: "string" } },
       },
     },
   },
@@ -108,11 +154,98 @@ export function stylePrompt({ instruction, element = {}, rules = [], files = [] 
   ].join("\n\n");
 }
 
+const RAMP_IDS = COLORMAPS.map((c) => c.id);
+const fmt = (v) => (v === undefined ? "(none)" : JSON.stringify(v));
+
+export function symbologyPrompt({ instruction, layer = {}, props = {}, levels = [], icons = [] }) {
+  const types = Object.values(props).map((d) => d.type);
+  return [
+    block("instruction", instruction),
+    block("layer", [`${layer.label ?? ""}`, layer.geometry ? `draws: ${layer.geometry}s` : "", layer.picked ? `picked level: ${layer.picked}` : ""].filter(Boolean).join("\n")),
+    block("properties", Object.entries(props).map(([k, d]) => `${k}: ${d.type}${d.label ? ` ("${d.label}")` : ""}${d.min != null ? `, min ${d.min}` : ""}${d.max != null ? `, max ${d.max}` : ""}${d.step != null ? `, step ${d.step}` : ""}${d.unit ? `, ${d.unit}` : ""}${d.options ? `, one of ${d.options.join(" | ")}` : ""}`).join("\n")),
+    block("levels", levels.map((l) => [
+      `id: ${l.id}`,
+      `level: ${l.label} (${l.kind}${l.parent ? `, inside ${l.parent}` : ""})`,
+      `lists: ${(l.props ?? []).join(", ")}`,
+      `can inherit: ${(l.inherits ?? []).join(", ") || "(none)"}`,
+      `own values: ${Object.entries(l.own ?? {}).map(([k, v]) => `${k}=${fmt(v)}`).join("; ") || "(none)"}`,
+      `values used: ${Object.entries(l.values ?? {}).map(([k, v]) => `${k}=${fmt(v)}`).join("; ")}`,
+    ].join("\n")).join("\n\n---\n\n")),
+    types.includes("colormap") ? block("colour ramps", RAMP_IDS.join(", ")) : "",
+    types.includes("symbol") ? block("icons", [
+      `built-in shapes: ${Object.keys(SHAPES).map((k) => `shape/${k}`).join(", ")}`,
+      `in the project: ${icons.filter((i) => i.installed).map((i) => i.id).join(", ") || "(none)"}`,
+      `from the libraries (matching the instruction): ${icons.filter((i) => !i.installed).map((i) => `${i.id} (${i.name}${i.category ? `, ${i.category}` : ""})`).join(", ") || "(none)"}`,
+    ].join("\n")) : "",
+  ].filter(Boolean).join("\n\n");
+}
+
+// A value Claude gave, checked against its property: { value } or { error }
+export function checkValue(def = {}, v, { known = () => false } = {}) {
+  const t = def.type;
+  if (v === null) return { value: undefined };
+  if (t === "color") return typeof v === "string" && /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(v) ? { value: v.toLowerCase() } : { error: "isn't a hex colour" };
+  if (t === "opacity") return typeof v === "number" && v >= 0 && v <= 1 ? { value: v } : { error: "isn't an opacity from 0 to 1" };
+  if (t === "number") {
+    if (typeof v !== "number" || !Number.isFinite(v)) return { error: "isn't a number" };
+    if ((def.min != null && v < def.min) || (def.max != null && v > def.max)) return { error: `is outside ${def.min ?? "…"}–${def.max ?? "…"}` };
+    return { value: v };
+  }
+  if (t === "boolean") return typeof v === "boolean" ? { value: v } : { error: "isn't true or false" };
+  if (t === "select") return (def.options ?? []).includes(v) ? { value: v } : { error: "isn't one of the options" };
+  if (t === "colormap") return RAMP_IDS.includes(v) ? { value: v } : { error: "isn't a known colour ramp" };
+  if (t === "symbol") return checkSymbol(v, known);
+  return typeof v === "string" ? { value: v } : { error: "isn't text" };
+}
+
+const hex = (v) => typeof v === "string" && /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(v);
+const num = (v, lo = -Infinity, hi = Infinity) => typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+const MARKER = { icon: 0, size: [0, 200], offsetX: [-200, 200], offsetY: [-200, 200], rotation: [-360, 360], fill: "c", fillOpacity: [0, 1], stroke: "c", strokeWidth: [0, 50], strokeOpacity: [0, 1], classColor: 0, enabled: 0 };
+function checkSymbol(v, known) {
+  if (!v || typeof v !== "object" || !Array.isArray(v.layers) || v.layers.length > 12) return { error: "isn't a symbol ({ layers: [...] }, at most 12)" };
+  const icons = [];
+  for (const l of v.layers) {
+    if (!l || typeof l !== "object") return { error: "has a layer that isn't an object" };
+    if (l.enabled !== undefined && typeof l.enabled !== "boolean") return { error: "has a bad enabled value" };
+    if (l.type === "stroke" || l.type === "fill") {
+      if (l.color !== undefined && !hex(l.color)) return { error: "has a colour that isn't hex" };
+      if (l.opacity !== undefined && !num(l.opacity, 0, 1)) return { error: "has an opacity outside 0–1" };
+      if (l.classColor !== undefined && typeof l.classColor !== "boolean") return { error: "has a bad classColor" };
+      if (l.type === "stroke") {
+        if (l.width !== undefined && !num(l.width, 0, 50)) return { error: "has a stroke width outside 0–50" };
+        if (l.dash != null && !(Array.isArray(l.dash) && l.dash.length <= 8 && l.dash.every((d) => num(d, 0, 100)))) return { error: "has a bad dash pattern" };
+        if (l.cap !== undefined && !["round", "butt", "square"].includes(l.cap)) return { error: "has a bad line end" };
+      } else if (l.hatch !== undefined && !(l.hatch && num(l.hatch.angle ?? 45, -360, 360) && num(l.hatch.spacing ?? 6, 1, 100) && num(l.hatch.width ?? 1, 0.1, 20))) return { error: "has a bad hatch" };
+      continue;
+    }
+    if (l.type !== undefined && l.type !== "marker") return { error: `has an unknown layer type (${l.type})` };
+    for (const [k, r] of Object.entries(MARKER)) {
+      if (l[k] === undefined || r === 0) continue;
+      if (r === "c" ? l[k] !== null && !hex(l[k]) : !num(l[k], ...r)) return { error: `has a bad ${k}` };
+    }
+    if (l.classColor !== undefined && !["fill", "stroke", "both"].includes(l.classColor)) return { error: "has a bad classColor" };
+    const id = l.icon ?? "shape/circle";
+    if (!(id.startsWith("shape/") && SHAPES[id.slice(6)]) && !known(id)) return { error: `uses an icon that isn't available (${id})` };
+    if (!id.startsWith("shape/")) icons.push(id);
+  }
+  return { value: v, icons };
+}
+
 export function proofreadPrompt({ items = [] }) {
   return items.map((it) => block("string", [`id: ${it.id}`, `kind: ${it.rich ? "rich (HTML)" : "plain text"}`, it.path ? `key: ${it.path}` : "", `text:\n${it.text}`].filter(Boolean).join("\n"))).join("\n\n");
 }
 
-export function createAi({ claude, css = [], root }) {
+// Words of an instruction, for finding library icons it may mean
+const STOP = new Set("the and for with from into make use give each class classes layer level symbol symbols icon icons point points colour color them they that this its their than then like more less bigger smaller".split(" "));
+const wordsOf = (t) => [...new Set(String(t).toLowerCase().match(/[a-z]{3,}/g) ?? [])].filter((w) => !STOP.has(w)).map((w) => w.replace(/(ies)$/, "y").replace(/(?<!s)s$/, ""));
+
+// Claude said part of the instruction is outside what it may change: no edits
+function outOfScope(data, cost, ms, empty) {
+  const what = String(data.outOfScope ?? "").trim();
+  return what ? { summary: String(data.summary ?? ""), outOfScope: what, ...empty, cost, ms } : null;
+}
+
+export function createAi({ claude, css = [], root, icons = null }) {
   const norm = (f) => path.normalize(path.resolve(root, f));
   const cssFile = (f) => css.find((c) => norm(c) === norm(f));
 
@@ -125,6 +258,8 @@ export function createAi({ claude, css = [], root }) {
         system: STYLE_SYSTEM, schema: STYLE_SCHEMA, signal,
         prompt: stylePrompt({ ...body, instruction, rules, files: css }),
       });
+      const scope = outOfScope(data, cost, ms, { rules: [], newRules: [] });
+      if (scope) return scope;
       const ids = new Set(rules.map((r) => r.id));
       const skipped = [];
       const out = { summary: String(data.summary ?? ""), rules: [], newRules: [], cost, ms };
@@ -139,6 +274,59 @@ export function createAi({ claude, css = [], root }) {
         else if (!r.selector.trim() || /[{}]/.test(r.selector) || !balanced(r.body)) skipped.push(`a new rule that isn't valid (${r.selector})`);
         else out.newRules.push({ selector: r.selector.trim(), file, body: r.body.trim() });
       }
+      if (skipped.length) out.skipped = skipped;
+      return out;
+    },
+
+    async "ai-symbology"(body, { signal } = {}) {
+      const instruction = String(body.instruction ?? "").trim();
+      if (!instruction) throw new Error("Write what you'd like changed first.");
+      const props = body.props && typeof body.props === "object" ? body.props : {};
+      const levels = Array.isArray(body.levels) ? body.levels : [];
+      // Icons Claude may use: the project's, and library icons whose names match the instruction
+      const offer = new Map();   // id -> { id, name, category, installed, icon? }
+      const hasSymbol = Object.values(props).some((d) => d.type === "symbol");
+      if (hasSymbol && icons) {
+        const mod = icons["icons-module"]();
+        for (const id of Object.keys(mod)) offer.set(id, { id, installed: true });
+        const words = wordsOf(instruction);
+        if (words.length) {
+          for (const lib of ["calcite", "pinhead"]) {
+            let list, version;
+            try { ({ icons: list, version } = await icons["icons-list"]({ lib })); } catch { continue; }
+            const hits = list.filter((ic) => !ic.sensitive && words.some((w) => ic.id.slice(lib.length + 1).split(/[_-]/).some((p) => p === w || p === `${w}s`)
+              || (ic.keywords ?? []).some((k) => k.toLowerCase().split(/\s+/).includes(w))));
+            for (const ic of hits.slice(0, 60)) if (!offer.has(ic.id)) offer.set(ic.id, { ...ic, installed: false, from: `${lib} ${version}` });
+          }
+        }
+      }
+      const { data, cost, ms } = await claude.run({
+        system: SYMBOLOGY_SYSTEM, schema: SYMBOLOGY_SCHEMA, signal,
+        prompt: symbologyPrompt({ ...body, instruction, props, levels, icons: [...offer.values()] }),
+      });
+      const scope = outOfScope(data, cost, ms, { changes: [], icons: [] });
+      if (scope) return scope;
+      const byId = new Map(levels.map((l) => [l.id, l]));
+      const skipped = [];
+      const out = { summary: String(data.summary ?? ""), changes: [], icons: [], cost, ms };
+      const install = new Map();
+      for (const c of data.changes ?? []) {
+        const level = byId.get(c.level);
+        const where = `${level?.label ?? c.level} ${c.prop}`;
+        let v;
+        try { v = JSON.parse(c.value); } catch { v = c.value; }   // a bare string is fine
+        if (!level) { skipped.push(`a change to a level that wasn't given (${c.level})`); continue; }
+        if (!(level.props ?? []).includes(c.prop) || !props[c.prop]) { skipped.push(`${where}: not a property this level lists`); continue; }
+        if (v === null && !(level.inherits ?? []).includes(c.prop)) { skipped.push(`${where}: this level can't inherit it`); continue; }
+        const checked = checkValue(props[c.prop], v, { known: (id) => offer.has(id) });
+        if (checked.error) { skipped.push(`${where}: the value ${checked.error}`); continue; }
+        for (const id of checked.icons ?? []) {
+          const ic = offer.get(id);
+          if (ic && !ic.installed) install.set(id, { id, d: ic.d, box: ic.box, ...(ic.rule ? { rule: ic.rule } : {}), from: ic.from });
+        }
+        out.changes.push({ level: c.level, prop: c.prop, value: checked.value === undefined ? null : checked.value });
+      }
+      out.icons = [...install.values()];
       if (skipped.length) out.skipped = skipped;
       return out;
     },

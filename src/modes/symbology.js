@@ -80,6 +80,7 @@ import { arcgisPick, readLayer, setLive, getLive, mapLayers } from "../arcgis.js
 import { rampSteps, rampCss } from "../shared/ramp.js";
 import { reverseKeyOf, rampEdits, rampValueOf } from "../ramp-picker.js";
 import { toSVG, SHAPES } from "../shared/symbol.js";
+import { createSymbologyAsk } from "../symbology-ai.js";
 import { openSymbolEditor } from "../symbol-editor.js";
 
 const DERIVE_DEFAULT = { lighten: 0.25, scale: 1.25, offset: 1 };
@@ -186,6 +187,13 @@ export const symbologyMode = {
       return span;
     };
     let symWin = null;   // { key, win }
+    // Ask Claude (the sparkle on a level)
+    const asker = createSymbologyAsk({
+      ui, cfg, value, inheritable, geometryOf,
+      nodes: () => allNodes(tree()),
+      icons: iconsObj,
+      redraw: () => render(),
+    });
     function symbolCtx(node) {
       const sp = symbolProp(node.layer);
       const path = [...node.path, sp];
@@ -284,6 +292,14 @@ export const symbologyMode = {
       localStorage.setItem(FOLD_KEY, JSON.stringify([...folded]));
       render();
     };
+    // A level's classes (or groups): a heading that folds the list, remembered per level
+    const childList = (key, title, rows) => {
+      const open = !folded.has(key);
+      return h("section", { class: "ed-childlist" },
+        h("button", { type: "button", class: "ed-section-title ed-childlist-head", "aria-expanded": String(open), onclick: () => toggleFold(key) },
+          h("span", { class: "ed-fold" }, icon("next", 12)), title),
+        open ? h("div", { class: "ed-rows" }, rows) : null);
+    };
     // A tree line: the fold toggle (for a level with children), then the row
     const treeLine = (key, depth, hasKids, rowEl) => h("div", { class: "ed-tree-line", style: `--depth:${depth}` },
       hasKids
@@ -357,13 +373,13 @@ export const symbologyMode = {
       return [
         h("p", { class: "ed-note" }, "Read from the map. Edits show live but aren't saved: copy the renderer to keep them, or move this layer's symbology into config."),
         n.note ? h("p", { class: "ed-note" }, n.note) : null,
-        ...fields,
         n.children.length
-          ? [h("h3", { class: "ed-section-title" }, `Classes (${n.children.length})`),
-            h("div", { class: "ed-rows" }, n.children.map((c) => h("button", { type: "button", class: "ed-tree-row", onclick: () => showLive(c) },
+          ? childList(`list|live|${n.layer.id}|${liveKey(n)}`, `Classes (${n.children.length})`,
+            n.children.map((c) => h("button", { type: "button", class: "ed-tree-row", onclick: () => showLive(c) },
               c.swatch ? swatchEl(c.swatch, geometryOf(c.layer)) : blankGeom(geometryOf(c.layer), 1),
-              h("span", { class: "ed-tree-label" }, c.label), icon("next", 14))))]
+              h("span", { class: "ed-tree-label" }, c.label), icon("next", 14))))
           : null,
+        ...fields,
         h("div", { class: "ed-actions-row" }, h("button", { type: "button", class: "ed-btn", onclick: copy }, "Copy renderer JSON")),
       ];
     }
@@ -383,16 +399,14 @@ export const symbologyMode = {
       const crumbs = [];
       for (let p = node.parent; p; p = p.parent) crumbs.unshift(p);
       return [
+        asker.panelFor(node),
         crumbs.length
           ? h("nav", { class: "ed-crumbs" }, crumbs.map((p, i) => [i ? h("span", { class: "ed-crumb-sep" }, "›") : null,
             h("button", { type: "button", class: "ed-crumb", onclick: () => show(p) }, p.label)]))
           : null,
-        symbolRow(node),
-        ...fields,
-        autoRamp,
         node.children.length
-          ? [h("h3", { class: "ed-section-title" }, `${humanize(node.desc.children.key)} (${node.children.length})`),
-            h("div", { class: "ed-rows" }, node.children.map((c) => {
+          ? childList(`list|${node.file}|${pathText(node.path)}`, `${humanize(node.desc.children.key)} (${node.children.length})`,
+            node.children.map((c) => {
               const sw = swatchOf(c);
               const n = ownCount(c);
               return h("button", { type: "button", class: "ed-tree-row", onclick: () => show(c) },
@@ -400,8 +414,11 @@ export const symbologyMode = {
                 h("span", { class: "ed-tree-label" }, c.label),
                 n ? h("span", { class: "ed-tag" }, `own ${n}`) : null,
                 icon("next", 14));
-            }))]
+            }))
           : null,
+        symbolRow(node),
+        ...fields,
+        autoRamp,
       ];
     }
 
@@ -454,7 +471,7 @@ export const symbologyMode = {
       return h("div", { class: "ed-field", "data-state": "own" },
         h("div", { class: "ed-field-head" }, h("span", { class: "ed-field-label", title: `${pathText([...node.path, key])} in ${node.file}` }, label)),
         ctl.el,
-        kids.length ? h("p", { class: "ed-note" }, `Sets the colours of the ${kids.length} ${humanize(node.desc.children.key).toLowerCase()} below, evenly spaced along the ramp. Each stays editable.`) : null);
+        kids.length ? h("p", { class: "ed-note" }, `Sets the colours of the ${kids.length} ${humanize(node.desc.children.key).toLowerCase()} above, evenly spaced along the ramp. Each stays editable.`) : null);
     }
 
     // One property of a node: its control, and for an inherited one, how it gets its value
@@ -539,7 +556,7 @@ export const symbologyMode = {
         if (n) {
           let root = n; while (root.parent) root = root.parent;
           popup.update({
-            title: n.label, subtitle: n === root ? "Layer · live" : `${root.label} · live`,
+            title: n.label, subtitle: n === root ? "Layer · live" : `${root.label} · live`, actions: [],
             body: liveView(n), back: () => (n.parent ? showLive(n.parent) : show(null)),
           });
           return;
@@ -550,13 +567,14 @@ export const symbologyMode = {
       if (view && !node) view = null;
       if (!node) {
         const count = (spec().layers ?? []).length;
-        popup.update({ title: "Layers", subtitle: `${count} registered layer${count === 1 ? "" : "s"}`, body: treeView() });
+        popup.update({ title: "Layers", subtitle: `${count} registered layer${count === 1 ? "" : "s"}`, body: treeView(), actions: [] });
       } else {
         popup.update({
           title: node.label,
           subtitle: node.parent ? `${node.layer.label ?? humanize(node.layer.id)} · ${node.file}` : `Layer · ${node.file}`,
           body: nodeView(node),
           back: () => show(node.parent),
+          actions: [iconButton("sparkle", "Ask Claude", () => asker.toggle(), { "aria-pressed": String(asker.isOpen()) })],
         });
       }
     }
@@ -567,7 +585,10 @@ export const symbologyMode = {
     }
     function openPopup() {
       if (!popup || ui.popup.current() !== popup) {
-        popup = ui.popup.open({ title: "Layers", body: [], wide: false, sizeKey: "symbology", at: { x: innerWidth - 420, y: 90 } });
+        popup = ui.popup.open({
+          title: "Layers", body: [], wide: false, sizeKey: "symbology", at: { x: innerWidth - 420, y: 90 },
+          onCancel: () => asker.close(),
+        });
       }
     }
 
@@ -639,6 +660,7 @@ export const symbologyMode = {
         popup = null;
         symWin?.win.close();
         closeMenu();
+        asker.close();
       },
       refresh: () => { render(); refreshSymbolWindow(); },
     };

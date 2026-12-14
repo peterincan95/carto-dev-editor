@@ -124,6 +124,8 @@ To update the ramps to the libraries' latest releases, run `npm run colormaps`: 
 - **Icons:** built-in shapes, [Calcite Point Symbols](https://developers.arcgis.com/calcite-design-system/icons/?library=Point%20Symbols) and [Pinhead](https://pinhead.ink/), each its own tab, listed by category or A–Z, with search, in a window of its own. **Uploaded** takes an SVG of your own (its shapes and transforms become one path, in one colour).
 - Choosing an icon copies it into the icons module (`src/icons.js`), so the app never fetches an icon. A library's index is downloaded the first time its tab opens and kept in `node_modules/.cache/carto-dev-editor/`. Nothing updates by itself: **Check for updates** fetches the library again and says what's new, changed or removed, and **Update N icons in use** brings changed icons in the project up to the new version.
 
+**Ask Claude.** On a level's panel, the sparkle opens Ask Claude, the same as in Style mode: write what should change (Ctrl+Enter sends). Claude gets that level and every level below it, with each property's type and range, and answers with new values. Each shows live on the map as a suggestion, with accept and reject (or Accept all / Reject all); accepting stages it as one undo step, and closing the panel rejects what's left. For symbols it may use the built-in shapes, the project's icons, and library icons whose names match words in the instruction; a library icon is copied into the project only when its suggestion is accepted.
+
 **Other layers (live only).** Layers on an ArcGIS view that no entry covers are read from their renderers (unique values with or without groups, class breaks, simple) and listed under their own heading, with colour, opacity, size and outline controls. There's no config behind them, so their edits apply live but aren't staged or saved, and the next app redraw replaces them. **Copy renderer JSON** keeps a result. Clicking one of their features opens its class.
 
 ### Global settings mode
@@ -161,7 +163,7 @@ The list button in its header copies a text summary.
 
 ### Claude in the editor
 
-Ask Claude and Proofread run Claude Code headless on the dev server (`claude -p`), one process per request, in the project's folder with your own sign-in and settings, so your CLAUDE.md rules apply. Claude gets no tools: it only reads what the request holds and answers as JSON, which the editor turns into suggestions; nothing is written until you Save. A request can take a while; the status line counts the seconds, and the button turns into Cancel, which stops the process.
+Ask Claude (Style and Symbology modes) and Proofread run Claude Code headless on the dev server (`claude -p`), one process per request, in the project's folder with your own sign-in and settings, so your CLAUDE.md rules apply. Claude gets no tools: it only reads what the request holds and answers as JSON, which the editor turns into suggestions; nothing is written until you Save. A request can take a while; the status line counts the seconds, and the button turns into Cancel, which stops the process.
 
 Setup, once per machine (PowerShell):
 
@@ -171,7 +173,7 @@ irm https://claude.ai/install.ps1 | iex
 
 Then run `claude` once in a new terminal to sign in (if PowerShell can't find it, the installer didn't add `~/.local/bin` to your PATH: run `& "$env:USERPROFILE\.local\bin\claude.exe"`). The dev server doesn't need a restart. The editor finds the native install in `~/.local/bin`; set `CARTO_DEV_EDITOR_CLAUDE` or the plugin's `claude.command` for another location. `claude: { model, effort }` picks the model and effort for these requests.
 
-What Claude is told for each request (the guidelines for these answers) is in `server/ai.js`. Its answers are checked there too: a rule it wasn't given, a body that would break out of its rule or a new rule outside the listed stylesheets is left out, and the editor says so.
+What Claude is told for each request (the guidelines for these answers) is in `server/ai.js`. Its answers are checked there too: a rule it wasn't given, a body that would break out of its rule or a new rule outside the listed stylesheets is left out, and so is a symbology value for a level it wasn't given, a property that level doesn't list, or a value outside the property's type, range or options (a symbol is checked layer by layer, and may only use icons it was offered). The editor lists what was left out. If any part of an Ask Claude instruction is outside what that editor may change (code, markup, text, data, other layers), Claude makes no edits at all, not even the parts it could do, and says what's outside; the server drops any edits that come with that answer, and the editor points you to the project's Claude Code chat.
 
 ### Saving safely
 
@@ -201,6 +203,7 @@ src/perf-probe.js    frame and long task timing from page load (loaded before th
 src/ramp-picker.js   the colour ramp field
 src/shared/symbol.js layered symbols: shapes, SVG paths to CIM rings, toCIM and toSVG; apps copy this file
 src/symbol-editor.js the symbol editor window
+src/symbology-ai.js  Ask Claude in Symbology mode: the request, live suggestions, accept and reject
 src/icon-picker.js   the icon picker (shapes, libraries, uploads)
 src/svg-upload.js    an uploaded SVG as one path
 src/shared/ramp.js   colour ramps: colours, positions on a scale, stops, gradients; apps copy this file

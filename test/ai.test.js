@@ -47,3 +47,58 @@ test("style prompt: rules listed with their role and body", () => {
   const p = stylePrompt({ instruction: "x", rules: [{ id: "v1", selector: ":root", file: "a.css", role: "defines custom properties", body: "--ink: #111;" }], files: ["a.css"] });
   assert.match(p, /id: v1\nselector: :root\nfile: a\.css\nrole: defines custom properties\nbody:\n--ink: #111;/);
 });
+
+test("ai-symbology: checks each value against its property, offers matching library icons", async () => {
+  const { checkValue, symbologyPrompt } = await import("../server/ai.js");
+  let prompt = "";
+  const claude = { run: async (req) => { prompt = req.prompt; return { data: {
+    summary: "Houses on circles.",
+    changes: [
+      { level: "L1", prop: "color", value: "\"#3A7BD5\"" },
+      { level: "L1", prop: "opacity", value: "1.5" },
+      { level: "L2", prop: "color", value: "null" },
+      { level: "L1", prop: "color", value: "null" },
+      { level: "L1", prop: "width", value: "2" },
+      { level: "L9", prop: "color", value: "\"#000000\"" },
+      { level: "L1", prop: "symbol", value: JSON.stringify({ layers: [{ icon: "pinhead/house", size: 8, fill: "#ffffff" }, { icon: "shape/circle", size: 14, classColor: "fill" }] }) },
+      { level: "L2", prop: "symbol", value: JSON.stringify({ layers: [{ icon: "pinhead/castle" }] }) },
+    ] }, cost: 0, ms: 1 }; } };
+  const icons = {
+    "icons-module": () => ({}),
+    "icons-list": async ({ lib }) => ({ version: "1.0", icons: lib === "pinhead" ? [{ id: "pinhead/house", name: "House", d: "M0 0H1V1Z", box: [0, 0, 15, 15] }, { id: "pinhead/castle", name: "Castle", d: "M0 0Z", box: [0, 0, 15, 15] }] : [] }),
+  };
+  const ai = createAi({ claude, css: [], root: "/p", icons });
+  const out = await ai["ai-symbology"]({
+    instruction: "Use a house on a circle, blue",
+    layer: { label: "Places", geometry: "point" },
+    props: { color: { type: "color" }, opacity: { type: "opacity" }, symbol: { type: "symbol" } },
+    levels: [
+      { id: "L1", label: "Places", kind: "layer", props: ["color", "opacity", "symbol"], inherits: [] },
+      { id: "L2", label: "Parks", kind: "group", props: ["color", "symbol"], inherits: ["color", "symbol"] },
+    ],
+  });
+  assert.deepEqual(out.changes.map((c) => [c.level, c.prop, c.value === null ? null : typeof c.value === "object" ? "symbol" : c.value]),
+    [["L1", "color", "#3a7bd5"], ["L2", "color", null], ["L1", "symbol", "symbol"]]);
+  assert.equal(out.skipped.length, 5);
+  assert.deepEqual(out.icons.map((i) => [i.id, i.from]), [["pinhead/house", "pinhead 1.0"]]);
+  assert.match(prompt, /pinhead\/house \(House\)/);
+  assert.doesNotMatch(prompt, /castle/);
+  assert.equal(checkValue({ type: "number", min: 0, max: 4 }, 5).error, "is outside 0–4");
+  assert.equal(checkValue({ type: "colormap" }, "scm/batlow").value, "scm/batlow");
+  assert.match(symbologyPrompt({ instruction: "x", props: { c: { type: "colormap" } } }), /scm\/batlow/);
+});
+
+test("ai-style and ai-symbology: an out-of-scope answer carries no edits", async () => {
+  const claude = { run: async () => ({ data: {
+    summary: "This needs a new layer in the app's code.", outOfScope: "adding a new layer",
+    rules: [{ id: "r1", body: "color: red;" }], newRules: [{ selector: ".x", file: "src/style.css", body: "color: red;" }],
+    changes: [{ level: "L1", prop: "color", value: "\"#ff0000\"" }],
+  }, cost: 0, ms: 1 }) };
+  const ai = createAi({ claude, css: ["src/style.css"], root: "/p" });
+  const style = await ai["ai-style"]({ instruction: "x", rules: [{ id: "r1", selector: ".x", file: "src/style.css", role: "matches", body: "" }] });
+  assert.deepEqual([style.outOfScope, style.rules, style.newRules], ["adding a new layer", [], []]);
+  const sym = await ai["ai-symbology"]({ instruction: "x", props: { color: { type: "color" } }, levels: [{ id: "L1", label: "A", props: ["color"] }] });
+  assert.deepEqual([sym.outOfScope, sym.changes, sym.icons], ["adding a new layer", [], []]);
+  const inScope = await createAi({ claude: { run: async () => ({ data: { summary: "", outOfScope: " ", changes: [{ level: "L1", prop: "color", value: "\"#ff0000\"" }] } }) }, css: [], root: "/p" })["ai-symbology"]({ instruction: "x", props: { color: { type: "color" } }, levels: [{ id: "L1", label: "A", props: ["color"] }] });
+  assert.equal(inScope.changes.length, 1);
+});

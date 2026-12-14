@@ -122,12 +122,13 @@ export default function devEditor(options = {}) {
       handlers["fonts-installed"] = () => fonts.installed();
       handlers["fonts-install"] = (body) => fonts.install(body);
       Object.assign(handlers, createPrefs({ root }));
+      let icons = null;
       if (opts.icons) {
-        const icons = createIcons({ root, file: opts.icons, onWrite: remember });
+        icons = createIcons({ root, file: opts.icons, onWrite: remember });
         icons.ensureModule();
         Object.assign(handlers, icons);
       }
-      Object.assign(handlers, createAi({ claude: createClaude({ root, ...(opts.claude ?? {}) }), css: opts.css, root }));
+      Object.assign(handlers, createAi({ claude: createClaude({ root, ...(opts.claude ?? {}) }), css: opts.css, root, icons }));
       server.middlewares.use(ROUTE, (req, res) => {
         const name = req.url.replace(/^\//, "").split("?")[0];
         const send = (status, data) => {

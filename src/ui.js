@@ -97,9 +97,10 @@ export function createPopup(root) {
     const backBtn = iconButton("back", "Back", () => onBack?.(), { hidden: true });
     const titleEl = h("div", { class: "ed-popup-title" }, title);
     const subtitleEl = h("div", { class: "ed-popup-subtitle", hidden: !subtitle }, subtitle ?? "");
+    const actionsEl = h("span", { class: "ed-popup-actions" }, actions);
     const header = h("header", { class: "ed-popup-header" },
       backBtn, h("div", { class: "ed-popup-heading" }, titleEl, subtitleEl),
-      actions, iconButton("x", "Close", () => cancel()));
+      actionsEl, iconButton("x", "Close", () => cancel()));
     const bodyEl = h("div", { class: "ed-popup-body" }, body);
     const el = h("div", { class: `ed-popup${wide ? " ed-popup-wide" : ""}`, role: "dialog", "aria-label": title },
       header, bodyEl,
@@ -157,7 +158,9 @@ export function createPopup(root) {
       el.append(handle);
     }
 
-    function update({ title: t, subtitle: st, body: b, back = null }) {
+    // actions: new header buttons (left as they are when not given)
+    function update({ title: t, subtitle: st, body: b, back = null, actions: acts }) {
+      if (acts !== undefined) actionsEl.replaceChildren(...[acts].flat(Infinity).filter(Boolean));
       titleEl.textContent = t;
       el.setAttribute("aria-label", t);
       subtitleEl.textContent = st ?? "";
@@ -231,6 +234,12 @@ export function aiRequest(name, body, label = "Asking Claude") {
   const promise = request(name, body, { signal: aborter.signal }).finally(() => { clearInterval(tick); el.remove(); });
   return { promise, el, cancel: () => aborter.abort(), signal: aborter.signal };
 }
+
+// An Ask Claude answer that was out of scope: what's outside, and where to ask instead
+export const outOfScopeNote = (res) => h("div", { class: "ed-ai-scope", role: "status" },
+  h("p", { class: "ed-ai-summary" }, `Out of scope: ${res.outOfScope}.`),
+  res.summary ? h("p", { class: "ed-note" }, res.summary) : null,
+  h("p", { class: "ed-note" }, "Nothing was changed. Ask for this in the project's Claude Code chat."));
 
 // Outline over whatever would be picked, with an optional label
 export function createHighlight(root) {

@@ -26,30 +26,29 @@ export const STRINGS = {
       g3: "Markets",
     },
     zoneBreaks: ["Under 25%", "25–50%", "50–75%", "75% and over"],
-    // Placeholders: lorem ipsum until the copy is written
-    parcelsHeading: "Lorem ipsum dolor",
-    elevationHeading: "Lorem ipsum",
-    districtsHeading: "Lorem ipsum amet",
-    districts: { d1: "Lorem", d2: "Ipsum", d3: "Dolor" },
+    parcelsHeading: "Parcel value",
+    elevationHeading: "Elevation",
+    districtsHeading: "Zoning districts",
+    districts: { d1: "Residential", d2: "Industrial", d3: "Open space" },
   },
   notice: "Sample data only: these places and canopy figures are made up for testing.",
   controls: {
     reset: "Reset view",
     resetLabel: "Return the map to its starting view",
     toggleZones: "Show canopy cover",
-    toggleParcels: "Lorem ipsum dolor",
-    toggleElevation: "Lorem ipsum sit",
-    toggleDistricts: "Lorem ipsum amet",
+    toggleParcels: "Show parcel values",
+    toggleElevation: "Show elevation",
+    toggleDistricts: "Show zoning districts",
   },
   errors: {
     load: "The map couldn't load. Check your connection and reload the page.",
   },
   footer: "Basemap © Esri and contributors · Sample data",
-  // Placeholders: lorem ipsum until the copy is written
   nav: {
-    toScene: "Lorem ipsum 3D",
-    toMap: "Lorem ipsum 2D",
+    toScene: "3D view",
+    toMap: "2D map",
   },
+  // Placeholders: lorem ipsum until the copy is written
   scene: {
     pageTitle: "Lorem ipsum dolor · 3D",
     subtitle: "Lorem ipsum dolor sit amet, consectetur adipiscing elit",

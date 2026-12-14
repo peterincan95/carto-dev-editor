@@ -24,11 +24,12 @@
 // rules. They show live as suggestions: each changed, added or removed
 // declaration has accept and reject buttons, and a suggested rule can be
 // accepted or rejected whole. Apply keeps what's shown, suggestions not yet
-// reviewed included. The request runs Claude Code on the dev server
+// reviewed included. An instruction with any part CSS can't do gets no
+// edits, and a note pointing to the project's chat. The request runs Claude Code on the dev server
 // (server/ai.js has what Claude is told).
 //
 // Only the stylesheets in the plugin's `css` option are shown and edited.
-import { h, icon, iconButton, request, aiRequest } from "../ui.js";
+import { h, icon, iconButton, request, aiRequest, outOfScopeNote } from "../ui.js";
 import { declarationEditor, valueBoxes } from "../declarations.js";
 import { dropEmpty, declChanges, applyDeclChanges } from "../css-values.js";
 import { normSelector } from "../shared/selector.js";
@@ -530,6 +531,11 @@ export const styleMode = {
       }
 
       function showResult({ res, sent }) {
+        if (res.outOfScope) {
+          result.replaceChildren(outOfScopeNote(res));
+          result.hidden = false;
+          return;
+        }
         let count = 0;
         for (const s of res.rules) {
           const item = sent.find((x) => x.id === s.id);
