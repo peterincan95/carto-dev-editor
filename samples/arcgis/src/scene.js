@@ -91,6 +91,8 @@ if (import.meta.env.DEV) {
     editor.register("symbology", { refresh: refreshSymbology, view: sceneEl.view, layers: editorLayers(pointsLayer) });
     editor.register("settings", {
       refresh: refreshScene,
+      // The settings that change the look most; the rest are a + away
+      main: ["CONFIG.scene.basemap", "CONFIG.scene.date", "CONFIG.scene.weather", "CONFIG.scene.shadows"],
       fields: {
         "CONFIG.scene.date": { label: "Sun date and time" },
         "CONFIG.scene.pointHeight": { min: 0, max: 1000, step: 10, unit: "m" },

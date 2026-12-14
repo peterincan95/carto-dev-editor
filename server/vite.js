@@ -21,6 +21,7 @@
 // - answers the AI requests (Style mode's prompt, Copy mode's Proofread) by
 //   running Claude Code headless (ai.js, claude.js); they only return
 //   suggestions, which the editor stages like any other edit;
+// - keeps the project's editor preferences in .dev-editor.json (prefs.js);
 // - keeps a file it just wrote from reloading the page: the editor has already
 //   applied the change live, and a reload would lose the map view. A change
 //   made by anyone else (an editor, Claude) still reloads as usual.
@@ -30,6 +31,7 @@ import { createHandlers } from "./handlers.js";
 import { createFonts } from "./fonts.js";
 import { createClaude } from "./claude.js";
 import { createAi } from "./ai.js";
+import { createPrefs } from "./prefs.js";
 
 const PKG = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const VIRTUAL = "virtual:carto-dev-editor";
@@ -115,6 +117,7 @@ export default function devEditor(options = {}) {
       handlers["fonts-list"] = () => fonts.list();
       handlers["fonts-installed"] = () => fonts.installed();
       handlers["fonts-install"] = (body) => fonts.install(body);
+      Object.assign(handlers, createPrefs({ root }));
       Object.assign(handlers, createAi({ claude: createClaude({ root, ...(opts.claude ?? {}) }), css: opts.css, root }));
       server.middlewares.use(ROUTE, (req, res) => {
         const name = req.url.replace(/^\//, "").split("?")[0];

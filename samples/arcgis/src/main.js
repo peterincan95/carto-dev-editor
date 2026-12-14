@@ -166,6 +166,7 @@ if (import.meta.env.DEV) {
     });
     editor.register("settings", {
       refresh: refreshScene,
+      main: ["CONFIG.basemap"],   // the settings that change the look most; the rest are a + away
       camera: {
         label: "Start view",
         get: () => ({

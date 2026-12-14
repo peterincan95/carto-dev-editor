@@ -393,6 +393,8 @@ if (import.meta.env.DEV) {
     });
     editor.register("settings", {
       refresh: refreshAll,
+      // The settings that change the look most; the rest are a + away
+      main: ["CONFIG.backgroundColor", "CONFIG.verticalExaggeration", "CONFIG.sunIntensity", "CONFIG.sunAzimuth", "CONFIG.sunElevation", "CONFIG.fogDensity"],
       fields: {
         "CONFIG.verticalExaggeration": { min: 0, max: 4, step: 0.1, unit: "×" },
         "CONFIG.sunIntensity": { min: 0, max: 6, step: 0.1 },

@@ -39,13 +39,14 @@ That's all Copy, Style and Global settings need. The AI features (Ask Claude in 
 - **Keep its look in the config modules**, read when drawing, and redraw in one function (`refresh`), so the editor can change a value and call it.
 - **Draw symbol hierarchies with the resolver.** Copy `src/shared/resolve.js` into the app (it has no dependencies, so builds never depend on the editor) and work out each property with `effective([layer, group, cls], "color", { color: "lighten" })`.
 - **Draw continuous data with the colour ramps.** Copy `src/shared/ramp.js` and `src/shared/colormaps.js` into the app (no dependencies) and keep each ramp in config as `colormap: "scm/lajolla", reverseColormap: false`, plus `rampMin`, `rampMax` and `scale` (linear, log or sqrt) for a continuous layer. Draw with `rampAt(cfg.colormap, position(value, cfg), cfg.reverseColormap)`, `rampStops(cfg)` (ArcGIS colour visual variables) or `rampBytes()` (a WebGL lookup texture). Discrete classes need nothing new: Symbology writes their colours.
+- **Name its main settings.** As each feature is added, add the few config values that change its look most to `main` in the `settings` registration (a fog feature: its density, not its near and far clip). The rest stay a + away in Global settings, so the panel stays short as the config grows.
 - **Register what only it knows** from a dev-only import, so none of it reaches a build:
 
   ```js
   if (import.meta.env.DEV) {
     import("carto-dev-editor").then(({ editor }) => {
       editor.register("symbology", { refresh, pick, layers: [/* see src/modes/symbology.js */] });
-      editor.register("settings", { refresh, fields: {/* optional */}, camera: { get } });   // see src/modes/settings.js
+      editor.register("settings", { refresh, main: ["CONFIG.sunIntensity"], fields: {/* optional */}, camera: { get } });   // see src/modes/settings.js
       editor.register("performance", { stats: () => ({ "Draw calls": 7 }) });              // optional: see src/modes/performance.js
     });
   }
@@ -119,6 +120,7 @@ Everything in the config modules that isn't a layer's symbology: basemap, lighti
 - **Groups come from the config file.** Each nested object is a group, and so is each section a short comment line starts (`// Lighting`). Every group folds away and remembers it. Search finds a value by name, key, comment or group.
 - **Only what this page uses.** Before the app starts, the editor has the config objects record which values the app's own code reads (`src/track.js`). Values the page hasn't read go in a closed group at the end, **Not read by this page yet**: usually settings for another page or a removed feature. A value read only in a code path that hasn't run yet (a paused animation, one weather type) moves up once it has. A field's tooltip says where the app read it (`src/main.js:93`).
 - **Controls come from the value, key and comment.** A hex string gets a colour picker. A number gets a slider whose range is guessed from its key, value and comment (opacity 0–1, azimuth 0–360°...). A key named `basemap` lists the common ArcGIS basemaps (a custom value stays selectable). An ISO date-time string gets a date and an hour-of-day slider (UTC), for sun position. A comment that lists words including the value (`// sun or virtual`) makes those words a select. Labels come from keys (`sunAzimuth` → "Sun azimuth"), hints from comments.
+- **Main settings first.** When the app lists its main settings (`main` in its `settings` registration: the values that change the look most), only those show. Each group's **+ N more** lists the rest; click one to keep it shown. × on a row (on hover) puts it away again. These choices are saved at once in `.dev-editor.json` at the project's root, so they hold across browsers; commit it with the project. Search still finds every value, and a found value that isn't shown has a + to keep it. A value with a staged edit stays shown. An app without `main` shows everything.
 - **Use current view** writes the camera the app reports into config, as one undo step.
 - Objects Symbology covers are left out.
 
@@ -127,6 +129,7 @@ The app refines or hides fields and offers the camera (format at the top of `src
 ```js
 editor.register("settings", {
   refresh,
+  main: ["CONFIG.backgroundColor", "CONFIG.sunIntensity", "CONFIG.fog"],   // shown at first: values, or objects (all their values)
   fields: { "CONFIG.sunIntensity": { min: 0, max: 6 }, "CONFIG.dataPath": false },
   camera: { label: "Start view", get: () => ({ "CONFIG.center": [x, y], "CONFIG.zoom": 11 }) },
 });
@@ -167,6 +170,7 @@ Each staged edit remembers the value it replaced. If the file changed since the 
 server/vite.js       Vite plugin: injects the editor, serves /__dev-editor/ requests, skips reloads for its own writes
 server/handlers.js   applies a batch of edits to the listed files
 server/js-source.js  finds and rewrites values in JS source by path, keeping formatting and comments
+server/prefs.js      the project's editor preferences (.dev-editor.json): which Global settings show
 server/ai.js         the AI requests (Ask Claude, Proofread): what Claude is told, the answer schemas, checks
 server/claude.js     runs Claude Code headless for them
 src/index.js         startEditor(), the registry, the toolbar and shortcuts

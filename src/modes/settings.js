@@ -10,6 +10,12 @@
 // Only what this page uses: values the app hasn't read (src/track.js) go in
 // one closed group at the end, "Not read by this page yet".
 //
+// Main settings: when the app lists the values that matter most for its look
+// (`main`), only those show at first. Each group's + lists the rest, to add
+// one; − on a row puts it away again. Those choices are kept in the project's
+// .dev-editor.json (server/prefs.js). Search finds every value, shown or not.
+// A value with a staged edit stays shown. Without `main`, everything shows.
+//
 // Each control comes from the value, its key and its comment:
 //   hex string            colour picker
 //   number                slider, range guessed from key, value and comment (opacity 0–1, azimuth 0–360°...)
@@ -24,6 +30,7 @@
 //
 //   editor.register("settings", {
 //     refresh,                                    apply settings after a change
+//     main: ["CONFIG.sunIntensity", "CONFIG.fog"],   the settings shown at first: values, or objects (all their values)
 //     fields: {
 //       "CONFIG.sunAzimuth": { min: 0, max: 360, unit: "°", label: "Sun direction" },
 //       "CONFIG.blendMode": { type: "select", options: ["normal", "multiply"] },
@@ -36,7 +43,7 @@
 //   });
 //
 // Each finished change (slider released, colour picked) is one undo step.
-import { h, icon } from "../ui.js";
+import { h, icon, request } from "../ui.js";
 import { used, readBy } from "../track.js";
 import { createConfigAccess, control, humanize, inferType, numberRange, parsePath, pathText } from "../config.js";
 import { reverseKeyOf, rampEdits, rampValueOf } from "../ramp-picker.js";
@@ -88,6 +95,34 @@ export const settingsMode = {
     let query = "";
     const toggled = new Set(JSON.parse(localStorage.getItem(STORE) || "[]"));
     const saveToggled = () => localStorage.setItem(STORE, JSON.stringify([...toggled]));
+    const expanded = new Set();   // groups whose list of more settings is open
+
+    // Settings shown beyond the app's main ones, and main ones put away (.dev-editor.json)
+    const view = { added: new Set(), hidden: new Set() };
+    const loaded = request("prefs-get", {}).then((p) => {
+      view.added = new Set(p.settings?.added ?? []);
+      view.hidden = new Set(p.settings?.hidden ?? []);
+    }).catch(() => {});
+    const saveView = () => request("prefs-set", { settings: { added: [...view.added], hidden: [...view.hidden] } })
+      .catch((err) => ui.toast(`Couldn't save which settings show: ${err.message}`));
+    const mainPaths = () => {
+      const main = ui.registry.get("settings")?.main;
+      return Array.isArray(main) ? main.map((t) => pathText(parsePath(t))) : null;
+    };
+    const inMain = (id, main) => main.some((m) => id === m || id.startsWith(`${m}.`) || id.startsWith(`${m}[`));
+    const isShown = (f, main) => !main || (!view.hidden.has(f.id) && (view.added.has(f.id) || inMain(f.id, main) || f.edited));
+    function showField(f) {
+      view.hidden.delete(f.id);
+      if (!inMain(f.id, mainPaths())) view.added.add(f.id);
+      saveView();
+      render();
+    }
+    function hideField(f) {
+      view.added.delete(f.id);
+      if (inMain(f.id, mainPaths()) || f.edited) view.hidden.add(f.id);
+      saveView();
+      render();
+    }
 
     // Objects the Symbology mode covers
     function symbologyObjects() {
@@ -134,7 +169,7 @@ export const settingsMode = {
             const hint = overrides[id]?.hint ?? comments[id] ?? "";
             const def = fieldDef(key, value, hint, overrides[id] || {});
             if (!def) continue;
-            group.fields.push({ key, file, path: p, obj, value: def.type === "colormap" ? rampValueOf(obj, key, def) : value, hint, def, idle: !used(file, p) });
+            group.fields.push({ id, edited: ui.session.valueOf(`value|${file}|${id}`) !== undefined, key, file, path: p, obj, value: def.type === "colormap" ? rampValueOf(obj, key, def) : value, hint, def, idle: !used(file, p) });
           }
         };
         for (const [name, value] of Object.entries(module)) {
@@ -152,6 +187,7 @@ export const settingsMode = {
       return [...out, idle].filter((g) => g.fields.length);
     }
 
+    // f.toggle: "hide" (a shown row in a list with main settings) or "show" (a found row not shown yet)
     function row(f) {
       const label = f.def.label ?? humanize(f.key);
       const start = { value: f.value };
@@ -188,9 +224,14 @@ export const settingsMode = {
       ctl.el.addEventListener("focusin", () => { start.value = cfg.get(f.file, f.path); });
       const edited = ui.session.valueOf(`value|${f.file}|${pathText(f.path)}`) !== undefined;
       const by = readBy(f.file, f.path);
-      return h("div", { class: "ed-tune", "data-edited": edited || null },
+      const toggle = f.toggle === "hide"
+        ? h("button", { type: "button", class: "ed-icon-btn ed-tune-toggle", title: "Put away", "aria-label": `Put away ${label}`, onclick: () => hideField(f) }, icon("x", 12))
+        : f.toggle === "show"
+          ? h("button", { type: "button", class: "ed-icon-btn ed-tune-toggle", "data-show": "", title: "Keep shown", "aria-label": `Keep ${label} shown`, onclick: () => showField(f) }, icon("plus", 12))
+          : null;
+      return h("div", { class: "ed-tune", "data-edited": edited || null, "data-extra": f.toggle === "show" || null },
         h("div", { class: "ed-tune-label" },
-          h("span", { class: "ed-field-label", title: `${pathText(f.path)} in ${f.file}${by ? ` · read by ${by}` : ""}` }, f.label ?? label),
+          h("span", { class: "ed-field-label", title: `${pathText(f.path)} in ${f.file}${by ? ` · read by ${by}` : ""}` }, f.label ?? label, toggle),
           f.hint ? h("span", { class: "ed-note" }, f.hint) : null),
         ctl.el);
     }
@@ -209,6 +250,19 @@ export const settingsMode = {
       if (!edits.length) { ui.toast("The view hasn't changed."); return; }
       cfg.commit(name.toLowerCase(), edits);
       ui.toast(`${name} set. Save to keep it.`);
+    }
+
+    // The group's settings not shown, to add one
+    function moreList(g, extra) {
+      if (!extra.length) return null;
+      const open = expanded.has(g.id);
+      const btn = h("button", { type: "button", class: "ed-btn ed-more-btn", "aria-expanded": String(open),
+        onclick: () => { if (expanded.has(g.id)) expanded.delete(g.id); else expanded.add(g.id); render(); } },
+      icon("plus", 12), ` ${extra.length} more`);
+      return h("div", { class: "ed-more" }, btn,
+        open ? h("div", { class: "ed-more-list" }, extra.map((f) => h("button", { type: "button", class: "ed-more-item", title: `${pathText(f.path)} in ${f.file}`, onclick: () => showField(f) },
+          h("span", { class: "ed-field-label" }, f.label ?? f.def.label ?? humanize(f.key)),
+          f.hint ? h("span", { class: "ed-note" }, f.hint) : null))) : null);
     }
 
     function details(id, title, count, closedAtFirst, content, { muted = false, forceOpen = false } = {}) {
@@ -242,7 +296,9 @@ export const settingsMode = {
       const body = popup.el.querySelector(".ed-popup-body");
       const scroll = body.scrollTop;
       const q = query.trim().toLowerCase();
+      await loaded;
       const all = await groups();
+      const main = mainPaths();
       if (!popup || ui.popup.current() !== popup) return;
       const match = (g, f) => !q || [f.key, f.label ?? f.def.label ?? humanize(f.key), f.hint, g.title, pathText(f.path)].join(" ").toLowerCase().includes(q);
       const search = h("input", { class: "ed-input", type: "search", placeholder: "Search settings", "aria-label": "Search settings", value: query });
@@ -255,16 +311,28 @@ export const settingsMode = {
         });
       });
       const sections = all.map((g) => {
-        const fields = g.fields.filter((f) => match(g, f));
-        if (!fields.length) return null;
-        return details(g.id, g.title, fields.length, !!g.closedAtFirst, fields.map(row), { muted: g.muted, forceOpen: !!q });
+        // Not read by this page: all of it, as before
+        const curated = main && g.id !== IDLE;
+        if (q) {
+          const fields = g.fields.filter((f) => match(g, f))
+            .map((f) => ({ ...f, toggle: !curated ? null : isShown(f, main) ? "hide" : "show" }));
+          if (!fields.length) return null;
+          return details(g.id, g.title, fields.length, !!g.closedAtFirst, fields.map(row), { muted: g.muted, forceOpen: true });
+        }
+        if (!curated) return details(g.id, g.title, g.fields.length, !!g.closedAtFirst, g.fields.map(row), { muted: g.muted });
+        const shown = g.fields.filter((f) => isShown(f, main));
+        const extra = g.fields.filter((f) => !isShown(f, main));
+        // A group with nothing shown starts closed: open it to add from it
+        return details(g.id, g.title, extra.length ? `${shown.length} of ${g.fields.length}` : shown.length, !shown.length,
+          [...shown.map((f) => row({ ...f, toggle: "hide" })), moreList(g, extra)], { muted: !shown.length });
       }).filter(Boolean);
       const camera = cameraGroup(q);
       const count = all.filter((g) => g.id !== IDLE).reduce((n, g) => n + g.fields.length, 0);
+      const shownCount = main ? all.filter((g) => g.id !== IDLE).reduce((n, g) => n + g.fields.filter((f) => isShown(f, main)).length, 0) : count;
       const refresh = ui.registry.get("settings")?.refresh || ui.registry.get("symbology")?.refresh;
       popup.update({
         title: "Global settings",
-        subtitle: `${count} setting${count === 1 ? "" : "s"} · ${cfg.sources.map((s) => s.file).join(", ")}`,
+        subtitle: `${shownCount < count ? `${shownCount} of ${count}` : count} setting${count === 1 ? "" : "s"} · ${cfg.sources.map((s) => s.file).join(", ")}`,
         body: [
           search,
           !q && !count && !camera ? h("p", { class: "ed-note" }, "This page reads no settings outside Symbology.") : null,

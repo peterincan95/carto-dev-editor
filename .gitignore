@@ -1,3 +1,4 @@
 node_modules/
 dist/
 inspo/
+samples/*/.dev-editor.json

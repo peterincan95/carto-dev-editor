@@ -812,3 +812,19 @@ select.ed-input { padding: 4px 6px; }
 .ed-pnote-quote { font-weight: 700; color: var(--ed-text); }
 .ed-pnote-issue, .ed-pnote-fix { margin: 0; color: var(--ed-text); line-height: 1.45; }
 .ed-pnote-btns { display: flex; gap: 6px; margin-top: 2px; }
+
+/* Global settings: main settings, and adding the others */
+.ed-tune-label .ed-field-label { display: flex; align-items: center; gap: 4px; }
+.ed-tune-toggle { width: 20px; height: 20px; flex: none; color: var(--ed-muted); opacity: 0; }
+.ed-tune:hover .ed-tune-toggle, .ed-tune-toggle:focus-visible, .ed-tune-toggle[data-show] { opacity: 1; }
+.ed-tune[data-extra] .ed-field-label { color: var(--ed-muted); }
+.ed-more { padding: 2px 0 6px 6px; }
+.ed-more-btn { display: inline-flex; align-items: center; gap: 2px; padding: 2px 8px; font-size: 11px; color: var(--ed-muted); }
+.ed-more-btn:hover { color: var(--ed-text); }
+.ed-more-list { display: flex; flex-direction: column; margin-top: 4px; border-left: 2px solid var(--ed-border); }
+.ed-more-item {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 1px;
+  padding: 4px 8px; border: 0; background: none; color: var(--ed-text); font: inherit; text-align: left; cursor: pointer;
+}
+.ed-more-item:hover, .ed-more-item:focus-visible { background: var(--ed-hover); }
+.ed-more-item .ed-note { font-size: 11px; }
