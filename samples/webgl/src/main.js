@@ -9,7 +9,7 @@ import { setRich } from "./rich.js";
 import { CONFIG } from "./config.js";
 import { heightAt, makeTracks, makeSites, makeReadings, makeZones } from "./data.js";
 import { effective } from "./resolve.js";
-import { rampBytes, rampSteps, rampCss, rampRgbAt, position, RAMP_SCALES } from "./ramp.js";
+import { rampBytes, rampSteps, rampCss, rampRgbAt, position } from "./ramp.js";
 import { drawMarkers, markerExtent, fillPolygon, strokeLayers, toSVG } from "./symbol.js";
 import { ICONS } from "./icons.js";
 
@@ -562,7 +562,7 @@ const pointProps = {
 // A continuous ramp's fields in the editor
 const rampProps = (min, max, step) => ({
   colormap: { type: "colormap", label: "Colour ramp" },
-  scale: { type: "select", options: RAMP_SCALES },
+  scale: { type: "scale" },   // linear, log, sqrt or custom (a curve, in the curve key)
   rampMin: { type: "number", min, max, step, label: "Ramp start" },
   rampMax: { type: "number", min, max, step, label: "Ramp end" },
 });

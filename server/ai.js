@@ -18,7 +18,9 @@
 // requests. Answers are checked here before they reach the page.
 import path from "node:path";
 import { COLORMAPS } from "../src/shared/colormaps.js";
+import { RAMP_SCALES } from "../src/shared/ramp.js";
 import { SHAPES } from "../src/shared/symbol.js";
+import { checkBreaks } from "../src/breaks.js";
 
 // Both Ask Claude requests: an instruction outside what the editor may change
 // gets no edits at all (not even the parts it could do), and outOfScope says
@@ -47,6 +49,7 @@ How to answer:
 - Symbols (type symbol) are layered: { "layers": [ ...top first ] }.
   Point layers are markers: { "icon": "shape/circle", "size": 12, "offsetX": 0, "offsetY": 0, "rotation": 0, "fill": "#hex", "fillOpacity": 1, "stroke": "#hex", "strokeWidth": 1, "strokeOpacity": 1, "classColor": "fill" }. icon is a built-in shape (shape/<name>), an icon in the project, or a library icon from the list given; use only ids listed.
   Line and polygon layers: { "type": "stroke", "color": "#hex", "width": 1, "opacity": 1, "dash": [6, 3], "cap": "round" } and, for polygons, { "type": "fill", "color": "#hex", "opacity": 1 } or a hatch { "type": "fill", "color": "#hex", "hatch": { "angle": 45, "spacing": 6, "width": 1 } }.
+  Class breaks (type breaks) set the ranges of a level's classes, as one ascending list with one more value than the level has classes (counts gives how many): class i runs from breaks[i] to breaks[i+1], so neighbouring classes always meet. Change ranges only through it.
   classColor marks the one part that takes each class's colour ("fill", "stroke" or "both" on a marker, true on a stroke or fill), so classes need only their colour. A level's size scales the whole symbol so its largest marker is that size.
 - summary: one or two plain sentences on what you changed and why, for the developer.
 ${scopeRule("the listed properties of the levels given (the picked level and the levels below it)")}`;
@@ -170,6 +173,7 @@ export function symbologyPrompt({ instruction, layer = {}, props = {}, levels = 
       `can inherit: ${(l.inherits ?? []).join(", ") || "(none)"}`,
       `own values: ${Object.entries(l.own ?? {}).map(([k, v]) => `${k}=${fmt(v)}`).join("; ") || "(none)"}`,
       `values used: ${Object.entries(l.values ?? {}).map(([k, v]) => `${k}=${fmt(v)}`).join("; ")}`,
+      ...(l.counts ? [`counts: ${Object.entries(l.counts).map(([k, n]) => `${k} sets the ranges of ${n} classes (${n + 1} values)`).join("; ")}`] : []),
     ].join("\n")).join("\n\n---\n\n")),
     types.includes("colormap") ? block("colour ramps", RAMP_IDS.join(", ")) : "",
     types.includes("symbol") ? block("icons", [
@@ -181,7 +185,7 @@ export function symbologyPrompt({ instruction, layer = {}, props = {}, levels = 
 }
 
 // A value Claude gave, checked against its property: { value } or { error }
-export function checkValue(def = {}, v, { known = () => false } = {}) {
+export function checkValue(def = {}, v, { known = () => false, count } = {}) {
   const t = def.type;
   if (v === null) return { value: undefined };
   if (t === "color") return typeof v === "string" && /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(v) ? { value: v.toLowerCase() } : { error: "isn't a hex colour" };
@@ -193,8 +197,14 @@ export function checkValue(def = {}, v, { known = () => false } = {}) {
   }
   if (t === "boolean") return typeof v === "boolean" ? { value: v } : { error: "isn't true or false" };
   if (t === "select") return (def.options ?? []).includes(v) ? { value: v } : { error: "isn't one of the options" };
+  if (t === "scale") return (def.options ?? RAMP_SCALES).includes(v) ? { value: v } : { error: "isn't a scale" };
   if (t === "colormap") return RAMP_IDS.includes(v) ? { value: v } : { error: "isn't a known colour ramp" };
   if (t === "symbol") return checkSymbol(v, known);
+  if (t === "breaks") {
+    if (count == null) return { error: "is for a level without classes" };
+    const err = checkBreaks(v, count, def);
+    return err ? { error: err } : { value: v };
+  }
   return typeof v === "string" ? { value: v } : { error: "isn't text" };
 }
 
@@ -318,7 +328,8 @@ export function createAi({ claude, css = [], root, icons = null }) {
         if (!level) { skipped.push(`a change to a level that wasn't given (${c.level})`); continue; }
         if (!(level.props ?? []).includes(c.prop) || !props[c.prop]) { skipped.push(`${where}: not a property this level lists`); continue; }
         if (v === null && !(level.inherits ?? []).includes(c.prop)) { skipped.push(`${where}: this level can't inherit it`); continue; }
-        const checked = checkValue(props[c.prop], v, { known: (id) => offer.has(id) });
+        if (v === null && props[c.prop].type === "breaks") { skipped.push(`${where}: class breaks can't be removed`); continue; }
+        const checked = checkValue(props[c.prop], v, { known: (id) => offer.has(id), count: level.counts?.[c.prop] });
         if (checked.error) { skipped.push(`${where}: the value ${checked.error}`); continue; }
         for (const id of checked.icons ?? []) {
           const ic = offer.get(id);

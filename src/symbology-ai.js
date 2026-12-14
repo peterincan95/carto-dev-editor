@@ -86,13 +86,19 @@ export function createSymbologyAsk(ctx) {
       if (levels.length >= MAX_LEVELS) return;
       const id = `L${levels.length + 1}`;
       ids.set(id, keyOf(n));
-      const props = (n.desc.own ?? []).filter((p) => n.layer.props[p]);
+      // Class ranges set as breaks on the level above aren't the class's to change
+      const managed = ctx.managedBy(n);
+      const props = (n.desc.own ?? []).filter((p) => n.layer.props[p] && !managed.has(p))
+        .filter((p) => n.layer.props[p].type !== "breaks" || ctx.virtual(n, p));
+      const valueOf = (p) => ctx.virtual(n, p)?.value ?? ctx.value(n, p);
+      const counts = Object.fromEntries(props.filter((p) => ctx.virtual(n, p)).map((p) => [p, ctx.virtual(n, p).count]));
       levels.push({
         id, label: n.label, kind: kindOf(n), parent: n.parent?.label ?? null,
         props,
-        inherits: props.filter((p) => ctx.inheritable(n, p)),
-        own: Object.fromEntries(props.filter((p) => n.obj[p] !== undefined).map((p) => [p, n.obj[p]])),
-        values: Object.fromEntries(props.map((p) => [p, ctx.value(n, p)]).filter(([, v]) => v !== undefined)),
+        inherits: props.filter((p) => ctx.inheritable(n, p) && !ctx.virtual(n, p)),
+        own: Object.fromEntries(props.filter((p) => ctx.virtual(n, p) || n.obj[p] !== undefined).map((p) => [p, valueOf(p)])),
+        values: Object.fromEntries(props.map((p) => [p, valueOf(p)]).filter(([, v]) => v !== undefined)),
+        ...(Object.keys(counts).length ? { counts } : {}),
       });
       n.children.forEach(walk);
     };
@@ -130,18 +136,20 @@ export function createSymbologyAsk(ctx) {
     for (const c of res.changes) {
       const node = nodeAt(ids.get(c.level));
       if (!node) continue;
-      const path = [...node.path, c.prop];
-      const from = node.obj[c.prop];
+      const virtual = ctx.virtual(node, c.prop);
+      const from = virtual ? virtual.value : node.obj[c.prop];
       const to = c.value === null ? undefined : c.value;
       if (same(from, to)) continue;
       const def = node.layer.props[c.prop] ?? {};
+      // What accepting writes: the prop itself, or (class breaks) each class's range
+      const edits = virtual ? virtual.edits(to) : [{ path: [...node.path, c.prop], from, to }];
       suggestions.push({
-        key: `${keyOf(node)}|${c.prop}`, node, file: node.file, path, prop: c.prop, def,
+        key: `${keyOf(node)}|${c.prop}`, node, file: node.file, prop: c.prop, def, edits,
         label: `${node.label} · ${(def.label ?? humanize(c.prop)).toLowerCase()}`,
         from, to,
         icons: (to?.layers ?? []).map((l) => l.icon).filter((id) => previewIcons.has(id)),
       });
-      cfg.set(node.file, path, to);
+      for (const e of edits) cfg.set(node.file, e.path, e.to);
     }
     lastResult = { summary: res.summary, count: suggestions.length, skipped: res.skipped ?? [], ms: res.ms };
     result.replaceChildren(...[
@@ -186,7 +194,8 @@ export function createSymbologyAsk(ctx) {
   }
 
   // Still showing what was suggested (not edited since)
-  const live = (s) => same(cfg.get(s.file, s.path), s.to);
+  const live = (s) => s.edits.every((e) => same(cfg.get(s.file, e.path), e.to));
+  const undo = (s) => { for (const e of s.edits) cfg.set(s.file, e.path, e.from); };
 
   async function accept(items) {
     const keep = items.filter(live);
@@ -207,15 +216,15 @@ export function createSymbologyAsk(ctx) {
       }
     }
     if (keep.length) {
-      for (const s of keep) cfg.set(s.file, s.path, s.from);   // back to the start, so the change is one step from there
+      keep.forEach(undo);   // back to the start, so the change is one step from there
       cfg.commit(keep.length === 1 ? keep[0].label : `Claude: ${keep.length} symbology changes`,
-        keep.map((s) => ({ file: s.file, path: s.path, from: s.from, to: s.to })));
+        keep.flatMap((s) => s.edits.map((e) => ({ file: s.file, path: e.path, from: e.from, to: e.to }))));
     } else cfg.refreshApp();
     dropUnusedIcons();
     ctx.redraw();
   }
   function reject(items) {
-    for (const s of items) if (live(s)) cfg.set(s.file, s.path, s.from);
+    for (const s of items) if (live(s)) undo(s);
     suggestions = suggestions.filter((s) => !items.includes(s));
     dropUnusedIcons();
     cfg.refreshApp();

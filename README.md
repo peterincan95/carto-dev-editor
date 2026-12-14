@@ -2,11 +2,17 @@
 
 An in-app editor for web map projects. While the app runs on the Vite dev server, a toolbar lets you edit the app's copy, CSS, map symbology and global settings on the page, and watch its performance. Edits show live and are staged for the session. **Save** (or Ctrl+S) writes them into the source files. Nothing of the editor reaches a production build.
 
-Status: phase 4 of 6 (Copy, Style, Symbology, Global settings and Performance modes, for WebGL and ArcGIS maps; cmocean and Scientific colour map ramps; core, save, undo; sample apps). See [Roadmap](#roadmap).
+Status: all roadmap phases done (Copy, Style, Symbology, Global settings and Performance modes, for WebGL and ArcGIS maps; layered symbols; Claude in the editor; the skill). See [Roadmap](#roadmap).
 
 ## Add it to a project
 
 The package is one local copy, linked from each project, so fixes reach every project.
+
+Claude Code does this through the `carto-dev-editor` skill (`skill/carto-dev-editor/`): setting up a new app, wiring each feature as it's built, auditing an app's wiring, and changing the editor itself. Link it into your skills once (PowerShell):
+
+```powershell
+New-Item -ItemType Junction -Path "$env:USERPROFILE\.claude\skills\carto-dev-editor" -Target "$PWD\skill\carto-dev-editor"
+```
 
 ```powershell
 npm install -D ../carto-dev-editor
@@ -43,7 +49,9 @@ That's all Copy, Style and Global settings need. The AI features (Ask Claude in 
   - *ArcGIS:* draw a class with `toCIM(effective(chain, "symbol"), { color, size, opacity, icons: ICONS })`, importing `ICONS` from the icons module.
   - *WebGL:* paint point symbols into a sprite with `drawMarkers(ctx, symbol, { color, size, icons })` (`markerExtent()` gives its size), polygon fills and hatches into a texture with `fillPolygon(ctx, path, symbol, { color })`, and draw `strokeLayers(symbol, { color })` as stacked lines, bottom first. `samples/webgl/src/main.js` does all three.
 - **Say what each layer draws:** `geometry: "point" | "line" | "polygon"` on a layer entry (ArcGIS layers are read from the layer), so the tree shows the right swatches.
-- **Draw continuous data with the colour ramps.** Copy `src/shared/ramp.js` and `src/shared/colormaps.js` into the app (no dependencies) and keep each ramp in config as `colormap: "scm/lajolla", reverseColormap: false`, plus `rampMin`, `rampMax` and `scale` (linear, log or sqrt) for a continuous layer. Draw with `rampAt(cfg.colormap, position(value, cfg), cfg.reverseColormap)`, `rampStops(cfg)` (ArcGIS colour visual variables) or `rampBytes()` (a WebGL lookup texture). Discrete classes need nothing new: Symbology writes their colours.
+- **Draw continuous data with the colour ramps.** Copy `src/shared/ramp.js` and `src/shared/colormaps.js` into the app (no dependencies) and keep each ramp in config as `colormap: "scm/lajolla", reverseColormap: false`, plus `rampMin`, `rampMax` and `scale` (linear, log, sqrt or custom) for a continuous layer; give the scale prop `{ type: "scale" }` so a custom scale gets the curve editor (the curve is kept in a `curve` key beside it, and `position()`, `valueAt()` and `rampStops()` follow it, so drawing code needs nothing new). Draw with `rampAt(cfg.colormap, position(value, cfg), cfg.reverseColormap)`, `rampStops(cfg)` (ArcGIS colour visual variables) or `rampBytes()` (a WebGL lookup texture). Discrete classes need nothing new: Symbology writes their colours.
+- **Set class ranges as breaks.** For classes defined by value ranges, give the level above them a prop of type `breaks` (`{ type: "breaks", min: 0, max: 100, step: 1, unit: "%" }`, listed in its `own`; `keys: ["from", "to"]` if the classes don't use `min` and `max`), and don't list `min` and `max` on the classes. Build class labels from the ranges (a template in the copy module), so the legend follows the breaks.
+- **Put each data layer's look in Symbology.** Every layer the app draws from data gets its own config object and a Symbology entry, even with a single level and no classes; its colours, ramp, sizes, widths and opacities belong there, not in Global settings (which leaves out values inside registered layers). Global settings is for what belongs to no one layer: basemap, lighting, camera, timing.
 - **Name its main settings.** As each feature is added, add the few config values that change its look most to `main` in the `settings` registration (a fog feature: its density, not its near and far clip). The rest stay a + away in Global settings, so the panel stays short as the config grows.
 - **Register what only it knows** from a dev-only import, so none of it reaches a build:
 
@@ -111,6 +119,7 @@ The registration format is documented at the top of `src/modes/symbology.js`, an
 **Colour ramps.** Every ramp from [cmocean](https://matplotlib.org/cmocean/) and [Scientific colour maps](https://www.fabiocrameri.ch/colourmaps/) (57: sequential, diverging and multi-sequential) is built into the editor. A ramp field shows the ramp; open it to search the list or filter by type, and click a ramp to pick it: the map shows it at once. The arrows button reverses it.
 
 - *Continuous layers* list a `colormap` property (`{ type: "colormap" }`) with `rampMin`, `rampMax` and `scale`. It's saved as two keys, `colormap` and `reverseColormap`.
+- *Custom scale:* choosing **custom** as a continuous layer's scale opens a curve editor below it: value across (ramp start to end), place on the ramp up. Click the graph to add a point, drag a point to move it (the end points move only up and down), and double-click a point or drag it off the graph to remove it; arrow keys move a focused point and Delete removes it. The curve passes smoothly through every point without overshooting them. It starts as a straight line (the end points only), each finished drag is one undo step, and the map redraws as you drag.
 - *Discrete classes:* any level whose children have their own colours gets a **Colour ramp** field above them, with no app code. Picking a ramp sets every class's colour from it, evenly spaced (each class's centre on the ramp), as one undo step, and keeps the ramp in the level's `colormap` key. Each class stays editable afterwards.
 - Global settings shows the same picker for any config value that's a ramp id.
 
@@ -123,6 +132,8 @@ To update the ramps to the libraries' latest releases, run `npm run colormaps`: 
 - A symbol is inherited like any other value, so one on the layer covers every class until a level sets its own. The class size scales the symbol so its largest marker is that size. While a level has a symbol, the simple-symbol fields it makes moot (the prop's `replaces`) are hidden.
 - **Icons:** built-in shapes, [Calcite Point Symbols](https://developers.arcgis.com/calcite-design-system/icons/?library=Point%20Symbols) and [Pinhead](https://pinhead.ink/), each its own tab, listed by category or A–Z, with search, in a window of its own. **Uploaded** takes an SVG of your own (its shapes and transforms become one path, in one colour).
 - Choosing an icon copies it into the icons module (`src/icons.js`), so the app never fetches an icon. A library's index is downloaded the first time its tab opens and kept in `node_modules/.cache/carto-dev-editor/`. Nothing updates by itself: **Check for updates** fetches the library again and says what's new, changed or removed, and **Update N icons in use** brings changed icons in the project up to the new version.
+
+**Class breaks.** Classes defined by ranges (canopy 0–25%, 25–50%, ...) get their ranges from the level above, as one list of breaks: a bar of the classes' colours with a handle on each break, and the breaks as number boxes. Moving a break moves the end of one class and the start of the next together, so the classes always meet and no value falls between them; each change is one undo step. The classes keep their own `min` and `max` in config (the app reads them as before) but no longer show them; a stored gap or overlap closes on the first edit.
 
 **Ask Claude.** On a level's panel, the sparkle opens Ask Claude, the same as in Style mode: write what should change (Ctrl+Enter sends). Claude gets that level and every level below it, with each property's type and range, and answers with new values. Each shows live on the map as a suggestion, with accept and reject (or Accept all / Reject all); accepting stages it as one undo step, and closing the panel rejects what's left. For symbols it may use the built-in shapes, the project's icons, and library icons whose names match words in the instruction; a library icon is copied into the project only when its suggestion is accepted.
 
@@ -189,6 +200,8 @@ server/icons.js      the icon libraries (index, cache, updates) and the project'
 server/prefs.js      the project's editor preferences (.dev-editor.json): which Global settings show
 server/ai.js         the AI requests (Ask Claude, Proofread): what Claude is told, the answer schemas, checks
 server/claude.js     runs Claude Code headless for them
+skill/carto-dev-editor/  the Claude Code skill: set up, wire features, audit, grow the editor
+CLAUDE.md            rules for working on the editor itself
 src/index.js         startEditor(), the registry, the toolbar and shortcuts
 src/session.js       staged edits, undo/redo, save
 src/ui.js            popup, highlight, toasts, icons
@@ -201,12 +214,14 @@ src/modes/settings.js   Global settings mode (and its registration format)
 src/modes/performance.js  Performance mode (and its registration format)
 src/perf-probe.js    frame and long task timing from page load (loaded before the app)
 src/ramp-picker.js   the colour ramp field
+src/curve-editor.js  the curve editor for a ramp's custom scale
+src/breaks.js        class breaks: read, move, check, and the breaks field
 src/shared/symbol.js layered symbols: shapes, SVG paths to CIM rings, toCIM and toSVG; apps copy this file
 src/symbol-editor.js the symbol editor window
 src/symbology-ai.js  Ask Claude in Symbology mode: the request, live suggestions, accept and reject
 src/icon-picker.js   the icon picker (shapes, libraries, uploads)
 src/svg-upload.js    an uploaded SVG as one path
-src/shared/ramp.js   colour ramps: colours, positions on a scale, stops, gradients; apps copy this file
+src/shared/ramp.js   colour ramps: colours, positions on a scale (custom curves too), stops, gradients; apps copy this file
 src/shared/colormaps.js  cmocean and Scientific colour maps, 64 stops each (generated); apps copy this file
 scripts/build-colormaps.py  downloads both ramp libraries and rebuilds colormaps.js (npm run colormaps)
 src/config.js        config access and field controls shared by Symbology and Global settings
@@ -262,5 +277,5 @@ npm test
 3. ~~Symbology and tunables for WebGL maps, with a symbol hierarchy (inherit, override, derive)~~
 4. ~~ArcGIS adapter (read renderers automatically) and a map/scene settings mode (basemap, lighting)~~
 5. ~~Layered symbols, drawn by ArcGIS (CIM) and WebGL~~
-6. A Claude skill and CLAUDE.md rules for adding the editor to new projects and growing it with features
 6. ~~Prompting Claude from the editor: proofread a block, request changes to one element~~
+7. ~~A Claude skill and CLAUDE.md rules for adding the editor to new projects and growing it with features~~

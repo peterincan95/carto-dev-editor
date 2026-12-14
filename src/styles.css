@@ -908,3 +908,26 @@ button.ed-childlist-head:hover { color: var(--ed-text); }
 .ed-childlist-head .ed-fold { width: 16px; margin-left: -2px; }
 .ed-childlist-head .ed-icon { transition: transform 0.12s; }
 .ed-childlist-head[aria-expanded="true"] .ed-icon { transform: rotate(90deg); }
+
+/* Class breaks: the classes as a bar, a handle on each break */
+.ed-breaks { display: flex; flex-direction: column; gap: 8px; }
+.ed-breaks-bar { position: relative; height: 14px; margin: 4px 7px; background: var(--ed-field); border: 1px solid var(--ed-border); }
+.ed-breaks-seg { position: absolute; top: 0; bottom: 0; }
+.ed-breaks-handle {
+  position: absolute; top: -4px; width: 10px; height: 20px; margin-left: -5px;
+  background: var(--ed-text); border: 1px solid var(--ed-bg); cursor: ew-resize; touch-action: none;
+}
+.ed-breaks-handle:hover, .ed-breaks-handle:focus-visible { background: var(--ed-strong); outline: none; }
+.ed-breaks-row { display: flex; align-items: center; gap: 4px; }
+.ed-breaks-num { flex: 1 1 0; min-width: 0; width: auto; padding: 3px 4px; }
+
+/* A ramp's custom curve */
+.ed-curve { display: flex; flex-direction: column; gap: 2px; margin-top: 6px; }
+.ed-curve-svg { width: 100%; height: auto; display: block; touch-action: none; user-select: none; cursor: crosshair; }
+.ed-curve-frame { fill: var(--ed-field); stroke: var(--ed-border); }
+.ed-curve-grid { stroke: var(--ed-border); stroke-width: 0.5; fill: none; }
+.ed-curve-diag { stroke: var(--ed-muted); stroke-width: 0.75; stroke-dasharray: 3 3; fill: none; opacity: 0.6; }
+.ed-curve-line { stroke: var(--ed-text); stroke-width: 1.75; fill: none; pointer-events: none; }
+.ed-curve-pt { fill: var(--ed-bg); stroke: var(--ed-text); stroke-width: 1.5; cursor: grab; }
+.ed-curve-pt:hover, .ed-curve-pt.is-focus, .ed-curve-pt:focus-visible { fill: var(--ed-strong); outline: none; }
+.ed-curve-axis { display: flex; justify-content: space-between; padding: 0 2%; font-size: 11px; }

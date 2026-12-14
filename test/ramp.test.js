@@ -46,3 +46,22 @@ test("gradients and lookup bytes", () => {
   assert.equal(b.length, 64);
   assert.equal(b[3], 255);
 });
+
+test("custom scale: a monotone curve through the points, inverted by valueAt", async () => {
+  const { position, valueAt, rampStops, curveAt, curvePoints } = await import("../src/shared/ramp.js");
+  const cfg = { rampMin: 0, rampMax: 100, scale: "custom", curve: [[0, 0], [0.2, 0.6], [1, 1]], colormap: "scm/batlow" };
+  assert.equal(position(0, cfg), 0);
+  assert.equal(position(20, cfg), 0.6);
+  assert.equal(position(100, cfg), 1);
+  assert.ok(position(-10, cfg) < 0 && position(120, cfg) > 1);
+  // Never past its points: between 0.6 and 1 from x 0.2 to 1
+  for (let x = 0.2; x <= 1; x += 0.05) { const y = curveAt(cfg.curve)(x); assert.ok(y >= 0.6 - 1e-9 && y <= 1 + 1e-9); }
+  assert.ok(Math.abs(valueAt(0.6, cfg) - 20) < 0.5);
+  assert.equal(rampStops(cfg).length, 16);
+  // Messy points: sorted, clamped, ends added
+  assert.deepEqual(curvePoints([[0.5, 2], [0.2, 0.1]]), [[0, 0.1], [0.2, 0.1], [0.5, 1], [1, 1]]);
+  assert.deepEqual(curvePoints(null), [[0, 0], [1, 1]]);
+  // The straight curve is the linear scale
+  const lin = { rampMin: 0, rampMax: 50, scale: "linear" };
+  for (const v of [5, 25, 40]) assert.ok(Math.abs(position(v, lin) - position(v, { ...lin, scale: "custom", curve: [[0, 0], [1, 1]] })) < 1e-9);
+});

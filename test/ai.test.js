@@ -102,3 +102,18 @@ test("ai-style and ai-symbology: an out-of-scope answer carries no edits", async
   const inScope = await createAi({ claude: { run: async () => ({ data: { summary: "", outOfScope: " ", changes: [{ level: "L1", prop: "color", value: "\"#ff0000\"" }] } }) }, css: [], root: "/p" })["ai-symbology"]({ instruction: "x", props: { color: { type: "color" } }, levels: [{ id: "L1", label: "A", props: ["color"] }] });
   assert.equal(inScope.changes.length, 1);
 });
+
+test("ai-symbology: class breaks are checked against the level's class count", async () => {
+  const claude = { run: async () => ({ data: { summary: "", outOfScope: "", changes: [
+    { level: "L1", prop: "breaks", value: "[0, 20, 60, 100]" },
+    { level: "L1", prop: "breaks", value: "[0, 60, 100]" },
+    { level: "L1", prop: "breaks", value: "null" },
+  ] }, cost: 0, ms: 1 }) };
+  const out = await createAi({ claude, css: [], root: "/p" })["ai-symbology"]({
+    instruction: "x",
+    props: { breaks: { type: "breaks", min: 0, max: 100 } },
+    levels: [{ id: "L1", label: "Canopy", props: ["breaks"], counts: { breaks: 3 } }],
+  });
+  assert.deepEqual(out.changes.map((c) => c.value), [[0, 20, 60, 100]]);
+  assert.equal(out.skipped.length, 2);
+});

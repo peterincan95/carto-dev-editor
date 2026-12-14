@@ -57,7 +57,7 @@ export const CONFIG = {
   terrain: {
     colormap: "scm/oleron",
     reverseColormap: false,
-    scale: "linear",          // linear, log or sqrt
+    scale: "linear",          // linear, log, sqrt or custom (drawn through curve)
     rampMin: -6,
     rampMax: 8,
     steps: 0,                 // 0 for a smooth ramp, or a number of bands
@@ -67,7 +67,7 @@ export const CONFIG = {
   readings: {
     colormap: "cmocean/thermal",
     reverseColormap: false,
-    scale: "log",             // linear, log or sqrt
+    scale: "log",             // linear, log, sqrt or custom (drawn through curve)
     rampMin: 3,
     rampMax: 300,
     size: 5,                  // px

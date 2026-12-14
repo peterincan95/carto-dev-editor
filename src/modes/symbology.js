@@ -55,6 +55,12 @@
 // set; one only it lists is its own. Field types: color, opacity, number,
 // boolean, select ({ options }), text, colormap, symbol.
 //
+// Class breaks (src/breaks.js): a prop of type "breaks" on the level above
+// ranged classes edits their min and max keys together, as one list of
+// breaks, so the classes always meet. Those keys don't show on the classes.
+//
+//   props: { breaks: { type: "breaks", min: 0, max: 100, step: 1, unit: "%" } }, own: ["breaks", ...]
+//
 // Layered symbols (src/shared/symbol.js): a prop of type "symbol" gives each
 // level that lists it a Symbol button, which opens the symbol editor. It's
 // inherited like any other prop, and a symbol's "class colour" part takes each
@@ -67,7 +73,9 @@
 // - A continuous layer lists a `colormap` prop ({ type: "colormap" }); it's
 //   stored as two keys, colormap and reverseColormap, and the app draws with
 //   rampAt(colormap, position(value, node), reverseColormap). List its
-//   rampMin, rampMax and scale too.
+//   rampMin, rampMax and scale too. A scale prop of type "scale" offers
+//   linear, log, sqrt and custom; custom opens the curve editor
+//   (src/curve-editor.js), which keeps its points in the curve key beside it.
 // - Any level whose children have their own colour (discrete classes) gets a
 //   "Colour ramp" picker: choosing a ramp sets every child's colour from it,
 //   evenly spaced, as one undo step. The ramp is kept in the level's
@@ -77,10 +85,12 @@ import { h, icon, iconButton } from "../ui.js";
 import { createConfigAccess, control, humanize, pathText } from "../config.js";
 import { effective, deriveOf, OPS } from "../shared/resolve.js";
 import { arcgisPick, readLayer, setLive, getLive, mapLayers } from "../arcgis.js";
-import { rampSteps, rampCss } from "../shared/ramp.js";
+import { rampSteps, rampCss, RAMP_SCALES, CURVE_LINEAR } from "../shared/ramp.js";
+import { curveEditor } from "../curve-editor.js";
 import { reverseKeyOf, rampEdits, rampValueOf } from "../ramp-picker.js";
 import { toSVG, SHAPES } from "../shared/symbol.js";
 import { createSymbologyAsk } from "../symbology-ai.js";
+import { breakKeys, readBreaks, breaksEdits, breaksControl } from "../breaks.js";
 import { openSymbolEditor } from "../symbol-editor.js";
 
 const DERIVE_DEFAULT = { lighten: 0.25, scale: 1.25, offset: 1 };
@@ -190,6 +200,14 @@ export const symbologyMode = {
     // Ask Claude (the sparkle on a level)
     const asker = createSymbologyAsk({
       ui, cfg, value, inheritable, geometryOf,
+      // Props stored on the children (class breaks): read and written through them
+      virtual: (node, p) => (node.layer.props[p]?.type === "breaks" && node.children.length ? {
+        value: readBreaks(node.children.map((c) => c.obj), node.layer.props[p]),
+        count: node.children.length,
+        edits: (v) => breaksEdits(node.children.map((c) => c.obj), node.children.map((c) => c.path), v, node.layer.props[p]),
+        managed: [],
+      } : null),
+      managedBy: (node) => new Set((node.parent?.desc.own ?? []).filter((p) => node.layer.props[p]?.type === "breaks").flatMap((p) => breakKeys(node.layer.props[p]))),
       nodes: () => allNodes(tree()),
       icons: iconsObj,
       redraw: () => render(),
@@ -390,7 +408,16 @@ export const symbologyMode = {
       const reverseKeys = new Set(own.filter(isRamp).map((p) => reverseKeyOf(p, node.layer.props[p])));
       const sp = symbolProp(node.layer);
       const replaced = new Set(sp && symbolOf(node)?.layers?.length ? node.layer.props[sp].replaces ?? [] : []);
-      const fields = own.filter((p) => !reverseKeys.has(p) && p !== sp && !replaced.has(p)).map((prop) => (isRamp(prop) ? rampField(node, prop, node.layer.props[prop]) : field(node, prop)));
+      // Class ranges set by the level above, as its breaks
+      const breaksAbove = (node.parent?.desc.own ?? []).filter((p) => node.layer.props[p]?.type === "breaks");
+      const managed = new Set(breaksAbove.flatMap((p) => breakKeys(node.layer.props[p])));
+      const isBreaks = (p) => node.layer.props[p]?.type === "breaks";
+      const isScale = (p) => node.layer.props[p]?.type === "scale" && !inheritable(node, p);
+      const fields = own.filter((p) => !reverseKeys.has(p) && p !== sp && !replaced.has(p) && !managed.has(p))
+        .filter((p) => !isBreaks(p) || node.children.length)
+        .map((prop) => (isRamp(prop) ? rampField(node, prop, node.layer.props[prop])
+          : isBreaks(prop) ? breaksField(node, prop, node.layer.props[prop])
+            : isScale(prop) ? scaleField(node, prop, node.layer.props[prop]) : field(node, prop)));
       // Discrete classes with their own colours: a ramp to set them from
       const classColours = node.children.length && node.desc.children?.own?.includes("color");
       const autoRamp = classColours && !own.some(isRamp)
@@ -474,6 +501,77 @@ export const symbologyMode = {
         kids.length ? h("p", { class: "ed-note" }, `Sets the colours of the ${kids.length} ${humanize(node.desc.children.key).toLowerCase()} above, evenly spaced along the ramp. Each stays editable.`) : null);
     }
 
+    // A ramp's scale: linear, log, sqrt, or custom, drawn through a curve the
+    // curve editor sets (kept in the curve key beside it)
+    function scaleField(node, key, def) {
+      const label = def.label ?? humanize(key);
+      const ck = def.curve ?? "curve";
+      const path = [...node.path, key], cpath = [...node.path, ck];
+      const scale = node.obj[key] ?? "linear";
+      const sel = control({ type: "select", options: def.options ?? RAMP_SCALES }, scale, {
+        onChange: (v) => {
+          cfg.set(node.file, path, scale);
+          const edits = [{ file: node.file, path, from: scale, to: v }];
+          // Custom starts as a straight line, end points only
+          if (v === "custom" && !Array.isArray(node.obj[ck])) {
+            edits.push({ file: node.file, path: cpath, from: undefined, to: CURVE_LINEAR.map((p) => p.slice()) });
+          }
+          cfg.commit(`${node.label} ${label.toLowerCase()}`, edits);
+        },
+      });
+      let curve = null;
+      if (scale === "custom") {
+        const num = new Intl.NumberFormat(undefined, { maximumSignificantDigits: 3 });
+        let start = node.obj[ck];
+        curve = curveEditor(node.obj[ck], {
+          format: (x) => {
+            const lo = value(node, "rampMin"), hi = value(node, "rampMax");
+            return Number.isFinite(lo) && Number.isFinite(hi) ? num.format(lo + x * (hi - lo)) : x.toFixed(2);
+          },
+          onInput: (pts) => { cfg.set(node.file, cpath, pts); cfg.refreshApp(); },
+          onChange: (pts) => {
+            cfg.set(node.file, cpath, start);
+            if (JSON.stringify(pts) !== JSON.stringify(start)) cfg.commit(`${node.label} curve`, [{ file: node.file, path: cpath, from: start, to: pts }]);
+            start = pts;
+          },
+        });
+      }
+      return h("div", { class: "ed-field", "data-state": "own" },
+        h("div", { class: "ed-field-head" }, h("span", { class: "ed-field-label", title: `${pathText(path)} in ${node.file}` }, label)),
+        sel.el,
+        curve?.el);
+    }
+
+    // Class breaks: the children's ranges, edited together so they always meet
+    function breaksField(node, key, def) {
+      const label = def.label ?? "Class breaks";
+      const kids = node.children;
+      const paths = kids.map((c) => c.path);
+      const colors = kids.map((c) => (node.layer.props.color ? value(c, "color") : null) ?? "#8a8f98");
+      const [lo, hi] = breakKeys(def);
+      const objs = () => kids.map((c) => cfg.get(node.file, c.path));
+      let before = [];
+      const snap = () => { before = objs().map((o) => ({ [lo]: o[lo], [hi]: o[hi] })); };
+      snap();
+      const restore = () => kids.forEach((c, i) => { cfg.set(node.file, [...c.path, lo], before[i][lo]); cfg.set(node.file, [...c.path, hi], before[i][hi]); });
+      const ctl = breaksControl(def, readBreaks(objs(), def), colors, {
+        onInput: (b) => {
+          restore();
+          breaksEdits(before, paths, b, def).forEach((e) => cfg.set(node.file, e.path, e.to));
+          cfg.refreshApp();
+        },
+        onChange: (b) => {
+          restore();
+          const edits = breaksEdits(before, paths, b, def).map((e) => ({ file: node.file, ...e }));
+          if (edits.length) cfg.commit(`${node.label} ${label.toLowerCase()}`, edits);
+          snap();
+        },
+      });
+      return h("div", { class: "ed-field", "data-state": "own" },
+        h("div", { class: "ed-field-head" }, h("span", { class: "ed-field-label", title: `${lo} and ${hi} of each of ${pathText([...node.path, node.desc.children.key])} in ${node.file}` }, label)),
+        ctl.el);
+    }
+
     // One property of a node: its control, and for an inherited one, how it gets its value
     function field(node, prop) {
       const def = { ...(node.layer.props[prop] ?? { type: "text" }) };
@@ -549,15 +647,19 @@ export const symbologyMode = {
     }
 
     // ---- popup
+    let shown = null;   // the view last drawn, so redrawing it keeps the scroll
     function render() {
       if (!popup || !ui.popup.isOpen() || ui.popup.current() !== popup) return;
+      const key = JSON.stringify(view?.live ? [view.key, view.live?.id] : view ? [view.file, view.path] : null);
+      const keepScroll = key === shown;
+      shown = key;
       if (view?.live) {
         const n = findLive(view);
         if (n) {
           let root = n; while (root.parent) root = root.parent;
           popup.update({
             title: n.label, subtitle: n === root ? "Layer · live" : `${root.label} · live`, actions: [],
-            body: liveView(n), back: () => (n.parent ? showLive(n.parent) : show(null)),
+            body: liveView(n), back: () => (n.parent ? showLive(n.parent) : show(null)), keepScroll,
           });
           return;
         }
@@ -567,13 +669,14 @@ export const symbologyMode = {
       if (view && !node) view = null;
       if (!node) {
         const count = (spec().layers ?? []).length;
-        popup.update({ title: "Layers", subtitle: `${count} registered layer${count === 1 ? "" : "s"}`, body: treeView(), actions: [] });
+        popup.update({ title: "Layers", subtitle: `${count} registered layer${count === 1 ? "" : "s"}`, body: treeView(), actions: [], keepScroll });
       } else {
         popup.update({
           title: node.label,
           subtitle: node.parent ? `${node.layer.label ?? humanize(node.layer.id)} · ${node.file}` : `Layer · ${node.file}`,
           body: nodeView(node),
           back: () => show(node.parent),
+          keepScroll,
           actions: [iconButton("sparkle", "Ask Claude", () => asker.toggle(), { "aria-pressed": String(asker.isOpen()) })],
         });
       }

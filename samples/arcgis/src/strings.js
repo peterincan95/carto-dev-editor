@@ -25,7 +25,8 @@ export const STRINGS = {
       g2: "Clinics",
       g3: "Markets",
     },
-    zoneBreaks: ["Under 25%", "25–50%", "50–75%", "75% and over"],
+    // A canopy class's label, from its range: the first, the middle ones, the last
+    zoneRange: { first: "Under {max}%", middle: "{min}–{max}%", last: "{min}% and over" },
     parcelsHeading: "Parcel value",
     elevationHeading: "Elevation",
     districtsHeading: "Zoning districts",

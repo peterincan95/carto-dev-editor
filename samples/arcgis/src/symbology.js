@@ -4,7 +4,7 @@
 import { CONFIG } from "./config.js";
 import { STRINGS } from "./strings.js";
 import { effective } from "./resolve.js";
-import { rampStops, rampBytes, rampCss, position, RAMP_SCALES } from "./ramp.js";
+import { rampStops, rampBytes, rampCss, position } from "./ramp.js";
 import { toCIM, toSVG } from "./symbol.js";
 import { ICONS } from "./icons.js";
 
@@ -53,12 +53,19 @@ export function pointRenderer() {
   };
 }
 
+/** A zone class's label, from its range */
+export function zoneLabel(c, i) {
+  const n = CONFIG.zones.classes.length;
+  const t = STRINGS.legend.zoneRange[i === 0 ? "first" : i === n - 1 ? "last" : "middle"];
+  return t.replace("{min}", c.min).replace("{max}", c.max);
+}
+
 /** Every zone class with the values it draws with */
 export function zoneClasses() {
   const z = CONFIG.zones;
   return z.classes.map((c, i) => {
     const v = (prop) => effective([z, c], prop);
-    return { cls: c, label: STRINGS.legend.zoneBreaks[i], color: v("color"), opacity: v("opacity"), outlineColor: v("outlineColor"), outlineWidth: v("outlineWidth") };
+    return { cls: c, label: zoneLabel(c, i), color: v("color"), opacity: v("opacity"), outlineColor: v("outlineColor"), outlineWidth: v("outlineWidth") };
   });
 }
 
@@ -155,7 +162,7 @@ export function paintElevation(grid) {
 
 const rampProps = (min, max, step, unit) => ({
   colormap: { type: "colormap", label: "Colour ramp" },
-  scale: { type: "select", options: RAMP_SCALES },
+  scale: { type: "scale" },   // linear, log, sqrt or custom (a curve, in the curve key)
   rampMin: { type: "number", min, max, step, unit, label: "Ramp start" },
   rampMax: { type: "number", min, max, step, unit, label: "Ramp end" },
 });
@@ -220,14 +227,13 @@ export function editorLayers(pointsLayer, zonesLayer, parcelsLayer, elevationLay
       opacity: { type: "opacity" },
       outlineColor: { type: "color" },
       outlineWidth: { type: "number", min: 0, max: 4, step: 0.25, unit: "px" },
-      min: { type: "number", min: 0, max: 100, step: 1, unit: "%" },
-      max: { type: "number", min: 0, max: 100, step: 1, unit: "%" },
+      breaks: { type: "breaks", min: 0, max: 100, step: 1, unit: "%", label: "Class breaks" },
     },
-    own: ["opacity", "outlineColor", "outlineWidth"],
+    own: ["breaks", "opacity", "outlineColor", "outlineWidth"],
     children: {
       key: "classes",
-      label: (c, i) => STRINGS.legend.zoneBreaks[i],
-      own: ["color", "min", "max", "opacity", "outlineColor", "outlineWidth"],
+      label: (c, i) => zoneLabel(c, i),
+      own: ["color", "opacity", "outlineColor", "outlineWidth"],
     },
   };
   return [{

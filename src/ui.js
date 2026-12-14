@@ -159,14 +159,16 @@ export function createPopup(root) {
     }
 
     // actions: new header buttons (left as they are when not given)
-    function update({ title: t, subtitle: st, body: b, back = null, actions: acts }) {
+    // keepScroll: the same view redrawn (after an edit), so stay where the reader is
+    function update({ title: t, subtitle: st, body: b, back = null, actions: acts, keepScroll = false }) {
+      const scroll = bodyEl.scrollTop;
       if (acts !== undefined) actionsEl.replaceChildren(...[acts].flat(Infinity).filter(Boolean));
       titleEl.textContent = t;
       el.setAttribute("aria-label", t);
       subtitleEl.textContent = st ?? "";
       subtitleEl.hidden = !st;
       bodyEl.replaceChildren(...[b].flat(Infinity).filter(Boolean));
-      bodyEl.scrollTop = 0;
+      bodyEl.scrollTop = keepScroll ? scroll : 0;
       onBack = back;
       backBtn.hidden = !back;
       const r = el.getBoundingClientRect();

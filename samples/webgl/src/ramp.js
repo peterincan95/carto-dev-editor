@@ -8,7 +8,13 @@
 //
 // A continuous layer adds the values at the ramp's two ends and a scale:
 //
-//   rampMin: 20000, rampMax: 20000000, scale: "log",   // linear, log or sqrt
+//   rampMin: 20000, rampMax: 20000000, scale: "log",   // linear, log, sqrt or custom
+//
+// A custom scale draws through a curve, kept beside it: points [x, y] (0–1),
+// x where a value sits between rampMin and rampMax (linearly), y where that
+// lands on the ramp, joined by a smooth curve that never overshoots them.
+//
+//   scale: "custom", curve: [[0, 0], [0.2, 0.6], [1, 1]],
 //
 //   rampAt(cfg.colormap, position(value, cfg), cfg.reverseColormap)  -> "#rrggbb"
 //
@@ -16,7 +22,52 @@
 import { COLORMAPS } from "./colormaps.js";
 
 export { COLORMAPS };
-export const RAMP_SCALES = ["linear", "log", "sqrt"];
+export const RAMP_SCALES = ["linear", "log", "sqrt", "custom"];
+
+/** A straight curve: custom with no change */
+export const CURVE_LINEAR = [[0, 0], [1, 1]];
+
+/** Curve points, cleaned: numbers, sorted by x, from x 0 to x 1, y kept 0–1 */
+export function curvePoints(curve) {
+  const pts = (Array.isArray(curve) ? curve : [])
+    .filter((p) => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]))
+    .map(([x, y]) => [Math.max(0, Math.min(1, x)), Math.max(0, Math.min(1, y))])
+    .sort((a, b) => a[0] - b[0]);
+  if (!pts.length) return CURVE_LINEAR.map((p) => p.slice());
+  if (pts[0][0] > 0) pts.unshift([0, pts[0][1]]);
+  if (pts.at(-1)[0] < 1) pts.push([1, pts.at(-1)[1]]);
+  return pts;
+}
+
+/**
+ * The curve's y at x (0–1): a monotone cubic through the points (Fritsch–Carlson),
+ * so between two points it never goes past either. Returns a function for a
+ * set of points: curveAt(curve)(x).
+ */
+export function curveAt(curve) {
+  const p = curvePoints(curve), n = p.length;
+  if (n < 2) return () => p[0]?.[1] ?? 0;
+  const dx = [], m = [];
+  for (let i = 0; i < n - 1; i++) { dx.push(p[i + 1][0] - p[i][0]); m.push(dx[i] > 0 ? (p[i + 1][1] - p[i][1]) / dx[i] : 0); }
+  const t = [m[0]];
+  for (let i = 1; i < n - 1; i++) t.push(m[i - 1] * m[i] <= 0 ? 0 : (m[i - 1] + m[i]) / 2);
+  t.push(m[n - 2]);
+  for (let i = 0; i < n - 1; i++) {
+    if (m[i] === 0) { t[i] = 0; t[i + 1] = 0; continue; }
+    const a = t[i] / m[i], b = t[i + 1] / m[i], h = a * a + b * b;
+    if (h > 9) { const k = 3 / Math.sqrt(h); t[i] = k * a * m[i]; t[i + 1] = k * b * m[i]; }
+  }
+  return (x) => {
+    if (x <= p[0][0]) return p[0][1];
+    if (x >= p[n - 1][0]) return p[n - 1][1];
+    let i = 0;
+    while (i < n - 2 && x > p[i + 1][0]) i++;
+    const hgt = dx[i];
+    if (!(hgt > 0)) return p[i + 1][1];
+    const s = (x - p[i][0]) / hgt, s2 = s * s, s3 = s2 * s;
+    return (2 * s3 - 3 * s2 + 1) * p[i][1] + (s3 - 2 * s2 + s) * hgt * t[i] + (-2 * s3 + 3 * s2) * p[i + 1][1] + (s3 - s2) * hgt * t[i + 1];
+  };
+}
 
 const byId = new Map(COLORMAPS.map((m) => [m.id, m]));
 const parsed = new Map();   // id -> [[r, g, b], ...]
@@ -52,15 +103,41 @@ export const rampAt = (id, t, reverse = false) => hex(rampRgbAt(id, t, reverse))
 /** n colours for discrete classes, low to high: each class's centre on the ramp */
 export const rampSteps = (id, n, reverse = false) => Array.from({ length: n }, (_, i) => rampAt(id, (i + 0.5) / n, reverse));
 
-/** Where a value sits on the ramp (0–1, not clamped): { rampMin, rampMax, scale } */
-export function position(value, { rampMin, rampMax, scale = "linear" }) {
+const curves = new WeakMap();
+const curveFn = (curve) => {
+  if (!curve || typeof curve !== "object") return curveAt(curve);
+  if (!curves.has(curve) || curves.get(curve).key !== JSON.stringify(curve)) curves.set(curve, { key: JSON.stringify(curve), fn: curveAt(curve) });
+  return curves.get(curve).fn;
+};
+
+/** Where a value sits on the ramp (0–1, not clamped): { rampMin, rampMax, scale, curve } */
+export function position(value, { rampMin, rampMax, scale = "linear", curve }) {
+  if (scale === "custom") {
+    const x = rampMax === rampMin ? 0.5 : (value - rampMin) / (rampMax - rampMin);
+    const f = curveFn(curve);
+    // Past the ends: beyond the end colours, so values outside the range still read as low or high
+    return x < 0 ? f(0) + x : x > 1 ? f(1) + (x - 1) : f(x);
+  }
   const f = scale === "log" ? (v) => Math.log10(Math.max(v, 1e-12)) : scale === "sqrt" ? (v) => Math.sqrt(Math.max(v, 0)) : (v) => v;
   const a = f(rampMin), b = f(rampMax);
   return b === a ? 0.5 : (f(value) - a) / (b - a);
 }
 
 /** The value at a position on the ramp: the inverse of position() */
-export function valueAt(t, { rampMin, rampMax, scale = "linear" }) {
+export function valueAt(t, { rampMin, rampMax, scale = "linear", curve }) {
+  if (scale === "custom") {
+    // The first x where the curve reaches t (a curve that never does: the nearest)
+    const f = curveFn(curve), N = 512;
+    let best = 0, bestD = Infinity, prev = f(0);
+    if (Math.abs(prev - t) < 1e-9) return rampMin;
+    for (let i = 1; i <= N; i++) {
+      const x = i / N, y = f(x);
+      if ((prev - t) * (y - t) <= 0 && y !== prev) return rampMin + (x - (y - t) / (y - prev) / N) * (rampMax - rampMin);
+      if (Math.abs(y - t) < bestD) { bestD = Math.abs(y - t); best = x; }
+      prev = y;
+    }
+    return rampMin + best * (rampMax - rampMin);
+  }
   if (scale === "log") return 10 ** (Math.log10(rampMin) + t * (Math.log10(rampMax) - Math.log10(rampMin)));
   if (scale === "sqrt") return (Math.sqrt(rampMin) + t * (Math.sqrt(rampMax) - Math.sqrt(rampMin))) ** 2;
   return rampMin + t * (rampMax - rampMin);
@@ -68,6 +145,14 @@ export function valueAt(t, { rampMin, rampMax, scale = "linear" }) {
 
 /** n stops along a continuous ramp, evenly spaced in its scale: [{ value, color }] (ArcGIS colour visual variables) */
 export function rampStops(cfg, n = 8) {
+  // A custom curve: stops evenly spaced in value, each coloured through the curve (a curve may turn back)
+  if (cfg.scale === "custom") {
+    const f = curveFn(cfg.curve), m = Math.max(n, 16);
+    return Array.from({ length: m }, (_, i) => {
+      const x = i / (m - 1);
+      return { value: cfg.rampMin + x * (cfg.rampMax - cfg.rampMin), color: rampAt(cfg.colormap, f(x), cfg.reverseColormap) };
+    });
+  }
   return Array.from({ length: n }, (_, i) => {
     const t = i / (n - 1);
     return { value: valueAt(t, cfg), color: rampAt(cfg.colormap, t, cfg.reverseColormap) };

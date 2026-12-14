@@ -14,11 +14,15 @@
 // Apps add what only they know through the registry, from a dev-only import:
 //
 //   if (import.meta.env.DEV) {
-//     import("carto-dev-editor").then(({ editor }) => editor.register("map", adapter));
+//     import("carto-dev-editor").then(({ editor }) => {
+//       editor.register("symbology", { ... });     src/modes/symbology.js
+//       editor.register("settings", { ... });      src/modes/settings.js
+//       editor.register("performance", { ... });   src/modes/performance.js
+//     });
 //   }
 //
-// Modes that need a registration (map symbology, scene settings) appear on
-// the toolbar once it's there.
+// Those are the only keys the modes read. Symbology appears on the toolbar
+// once it's registered.
 import css from "./styles.css?inline";
 import monoLatin from "./fonts/roboto-mono-latin.woff2?url";
 import monoLatinExt from "./fonts/roboto-mono-latin-ext.woff2?url";
