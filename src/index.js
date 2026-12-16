@@ -70,7 +70,8 @@ export function startEditor(options = {}) {
 
   // The editor sits in the browser's top layer, above the app's own top-layer
   // UI (dialogs, popovers). The layer stacks in opening order, so the editor
-  // re-opens itself whenever something else opens.
+  // re-opens itself whenever something else opens. A modal <dialog> makes
+  // everything outside it inert, so while one is open the editor sits inside it.
   const host = h("div", { id: "carto-dev-editor", "data-dev-editor": "", popover: "manual" });
   const root = host.attachShadow({ mode: "open" });
   const sheet = new CSSStyleSheet();
@@ -88,12 +89,25 @@ export function startEditor(options = {}) {
       + "::highlight(dev-editor-data) { background-color: rgb(120 120 120 / 0.45); color: #b5b5b5; }"));
 
   let hidden = localStorage.getItem(`${STORE}hidden`) === "1";
+  const modals = [];   // open modal dialogs, in opening order
+  const place = () => {
+    for (const d of document.querySelectorAll("dialog:modal")) if (!modals.includes(d)) modals.push(d);
+    for (let i = modals.length - 1; i >= 0; i--) if (!modals[i].isConnected || !modals[i].matches(":modal")) modals.splice(i, 1);
+    const home = modals.at(-1) ?? document.body;
+    if (host.parentNode === home) return false;
+    home.append(host);
+    return true;
+  };
   const raise = () => {
-    if (!host.isConnected || hidden) return;
+    place();
+    if (hidden) return;
     if (host.matches(":popover-open")) host.hidePopover();
     host.showPopover();
   };
   const raiseSoon = () => requestAnimationFrame(raise);
+  // A dialog that closes, or is taken off the page, gives the editor back
+  document.addEventListener("close", (e) => { if (e.target instanceof HTMLDialogElement && place()) raise(); }, true);
+  new MutationObserver(() => { if (!host.isConnected) raise(); }).observe(document.body, { childList: true, subtree: true });
   document.addEventListener("toggle", (e) => { if (e.target !== host && e.newState === "open") raiseSoon(); }, true);
   for (const type of ["calciteDialogOpen", "calciteModalOpen", "calciteSheetOpen", "calcitePopoverOpen", "calciteDropdownOpen"]) {
     document.addEventListener(type, raiseSoon, true);
@@ -332,6 +346,7 @@ export function startEditor(options = {}) {
     }
     if (e.key !== "Escape" || !active) return;
     if (inEditor(e) && e.composedPath()[0]?.matches?.("input[type=color]")) return;
+    e.preventDefault();   // the app's open <dialog> stays open
     // Inside a list or picker: Escape closes just that (it handles the key itself)
     if (inEditor(e) && e.composedPath()[0]?.closest?.(".ed-rich-link, .ed-val-menu, .ed-prop-search, .ed-font-panel, .ed-ramp-panel, .ed-change-menu")) return;
     if (ui.popup.isOpen()) ui.popup.cancel();

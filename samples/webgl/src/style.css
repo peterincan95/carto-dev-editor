@@ -25,6 +25,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #15191d; }
 .card h1 { margin: 0; font-size: 1.3rem; line-height: 1.2; }
 .subtitle { margin: 4px 0 12px; color: var(--muted); }
 .intro { margin: 0 0 14px; line-height: 1.5; font-size: 0.92rem; }
+.steps { margin: 0 0 14px; padding-left: 1.4em; line-height: 1.5; font-size: 0.92rem; }
 
 .legend h2 { margin: 12px 0 6px; font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
 .legend ul { list-style: none; margin: 0; padding: 0; }

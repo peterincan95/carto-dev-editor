@@ -42,6 +42,7 @@ That's all Copy, Style and Global settings need. The AI features (Ask Claude in 
 
 - **Keep copy in the copy modules** as string values in exported objects (`export const STRINGS = { ... }`). Read them at render time (`STRINGS.legend.title`) rather than copying them into other variables at load, so edits show in text the app builds later.
 - **Render longer copy as rich text.** Copy `src/shared/rich.js` into the app, mark the element `data-rich`, and show the string with `setRich(el, value)` (it keeps only the allowed tags). Copy mode then gives that string the rich editor. Put strings that may hold paragraphs or lists in a block element (a `div`, not a `p`).
+- **Keep a list's copy in an array of strings** (`steps: ["...", "..."]`), one `<li>` per string. Copy mode then edits it as one list, with any number of items. Don't give each item its own key or rely on the number of items.
 - **Ignore its own map clicks and hovers while a mode is on**: `document.body.dataset.devEditorMode` is set then (e.g. `"copy"`).
 - **Keep its look in the config modules**, read when drawing, and redraw in one function (`refresh`), so the editor can change a value and call it.
 - **Draw symbol hierarchies with the resolver.** Copy `src/shared/resolve.js` into the app (it has no dependencies, so builds never depend on the editor) and work out each property with `effective([layer, group, cls], "color", { color: "lighten" })`.
@@ -81,12 +82,15 @@ Drag the toolbar by its grip; it remembers where you put it. Drag a panel by its
 
 **Two kinds of panel.** Copy and Style popups hold their changes until you apply them: their footer reads **Discard** / **Apply**, and Apply is on only once something has changed. While one holds changes it won't close any other way (×, Esc, picking something else, switching mode): it says "Not applied" instead, so you choose. Symbology and Global settings panels apply each change as you make it, as an undo step, and only have **Close**.
 
+**Modal windows.** The editor works over an open `<dialog>` too. While a mode is on, Escape closes the editor's popup or the mode, and the app's window stays open.
+
 ### Copy mode
 
 - Click text, or an element whose `title`, `aria-label`, `placeholder` or `alt` is copy. The popup shows each string with its key (`STRINGS.legend.heading`).
 - Text from data or code is greyed out while the mode is on, and can't be edited.
 - When the same text is in more than one string, the popup lists them all, and you choose which ones change.
 - **All copy** (in the hint bar) lists every string, searchable, including ones not on screen (errors, notices, the page title).
+- **Lists.** An array of strings the page shows as a `<ul>` or `<ol>`, one per `<li>`, is one block: click any item to edit the whole list. Enter adds an item, Backspace in an empty one removes it, and an item can be cut and pasted elsewhere in the list. Items shown in `data-rich` elements, or holding markup, get the rich toolbar. Saving changes the array item by item, so untouched items keep their quotes and comments.
 - **Rich text.** A string the app shows in a `data-rich` element opens in a rich editor: bold, italic, superscript, subscript, links (Ctrl+K), bullet and numbered lists, paragraphs (Enter) and line breaks (Shift+Enter), clear formatting, and an HTML view. It's saved as a little HTML in the string (`<strong>`, `<em>`, `<a href>`, `<br>`, `<p>`, `<ul>`, `<ol>`, `<li>`, `<sup>`, `<sub>`; anything else is removed, as are unsafe links). Pasting keeps only those tags. Other strings (labels, titles, attributes) stay plain text.
 - **Proofread** (bottom left of the popup) asks Claude to proofread every string in it. Corrections to spelling, grammar and sentence structure come back as tracked changes: deleted words struck through in red, inserted words underlined in green. Click a change (or focus it and press Enter) to accept or reject it, or use **Accept all** / **Reject all**. Factual problems (a doubtful claim, an outdated name, missing context) aren't edited: they come back as notes quoting the words, saying what's wrong and suggesting a fix. **Use suggestion** adds the fix as one more change, **Dismiss** drops the note. The page shows the text as if every change not rejected were taken, and Apply keeps that, so changes left unreviewed count as accepted. Rich strings keep their markup: only the text between tags is corrected.
 
@@ -236,7 +240,8 @@ src/config.js        config access and field controls shared by Symbology and Gl
 src/track.js         records which config values the page reads (loaded before the app)
 src/shared/resolve.js   the symbol hierarchy resolver: apps copy this file
 src/shared/rich.js   rich copy: sanitize and render a string's HTML; apps copy this file
-src/rich-editor.js   the rich text field Copy mode uses
+src/rich-editor.js   the rich text field Copy mode uses, for strings and whole lists
+src/copy-list.js     arrays of copy shown as a list on the page: finding them, showing edits
 src/colors.js        colours for the picker: to #rrggbb and back in the original's format
 src/css-values.js    declarations in a rule body, value parts and their kinds, scrub steps, the property list
 src/declarations.js  Style mode's declaration rows and value boxes, the property search, suggestion marks

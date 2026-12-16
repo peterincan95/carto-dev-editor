@@ -45,3 +45,11 @@ test("refuses files that aren't listed", () => {
   assert.deepEqual(results.map((r) => r.ok), [false, false]);
   assert.match(results[0].error, /isn't a file the editor may change/);
 });
+
+test("refuses a list edit when the list changed since the page loaded", () => {
+  fs.writeFileSync(path.join(dir, "src/strings.js"), 'export const S = { list: ["One", "Two"] };\n');
+  const edit = { kind: "value", file: "src/strings.js", path: ["S", "list"], value: ["One", "Two", "Three"] };
+  assert.equal(handlers().save({ edits: [{ ...edit, expect: ["One"] }] }).results[0].ok, false);
+  assert.equal(handlers().save({ edits: [{ ...edit, expect: ["One", "Two"] }] }).results[0].ok, true);
+  assert.match(read(), /\["One", "Two", "Three"\]/);
+});

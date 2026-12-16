@@ -21,6 +21,9 @@
 // change makes a new pending edit back to the old value.
 import { request } from "./ui.js";
 
+// Values the server can compare with the file before saving over it
+const comparable = (v) => v !== undefined && (v === null || typeof v !== "object" || (Array.isArray(v) && v.every((s) => typeof s === "string")));
+
 const same = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
 
 const KEEP = 100;   // undo steps kept across a reload
@@ -151,7 +154,7 @@ export function createSession(changed = () => {}, { store = null } = {}) {
       const edits = entries.map(([, p]) => ({
         ...p.edit,
         ...(p.value === undefined ? { remove: true } : { value: p.value }),
-        ...(p.base !== undefined && (p.base === null || typeof p.base !== "object") ? { expect: p.base } : {}),
+        ...(comparable(p.base) ? { expect: p.base } : {}),
       }));
       const { results, files } = await request("save", { edits });
       const errors = [];

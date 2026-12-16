@@ -30,6 +30,8 @@ Decide this first for every value a feature adds, and err towards Symbology:
 1. **Copy.** Every new piece of UI text goes in `src/strings.js` (short labels
    filled in, descriptive text as Lorem ipsum). Static elements get
    `data-copy`; text built in JS reads STRINGS when it's built.
+   A bulleted or numbered list is an array of strings, one `<li>` each, so
+   Copy mode edits it as one list.
 2. **Look.** Every colour, size, opacity, width, ramp, duration and angle it
    uses goes in `src/config.js`, with a unit comment, read when drawing.
    No look values hard-coded in the drawing code.

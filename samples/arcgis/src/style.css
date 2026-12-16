@@ -39,6 +39,7 @@ html, body { margin: 0; height: 100%; }
 }
 
 .intro { margin: 0; line-height: 1.55; }
+.tips { margin: 0; padding-left: 1.3em; line-height: 1.5; }
 
 .legend h2 { margin: 0 0 8px; font-size: 0.8rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-muted); }
 .legend h3 { margin: 14px 0 6px; font-size: 0.95rem; }

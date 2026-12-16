@@ -135,3 +135,35 @@ test("a string with attribute quotes switches quote style instead of escaping", 
   out = setValue(src, ["S", "intro"], `It's <a href="x">y</a>`);
   assert.match(out, /intro: "It's <a href=\\"x\\">y<\/a>"/);
 });
+
+test("lists of strings change item by item, keeping the rest", () => {
+  const src = `export const S = {\n  steps: [\n    'One', // first\n    "Two",\n    'Three'\n  ],\n  one: ["a", "b"],\n};\n`;
+  const set = (v, p = "steps", s = src) => setValue(s, ["S", p], v);
+  assert.equal(set(["One", "Two", "Three", "Four"]), src.replace("'Three'\n", "'Three',\n    'Four'\n"));
+  assert.equal(set(["One", "New", "Two", "Three"]), src.replace(`"Two",\n`, `"New",\n    "Two",\n`));
+  assert.equal(set(["Zero", "One", "Two", "Three"]), src.replace("'One'", "'Zero',\n    'One'"));
+  assert.equal(set(["One", "Three"]), src.replace(`    "Two",\n`, ""));
+  assert.equal(set(["One", "2", "Three"]), src.replace("Two", "2"));
+  assert.equal(set(["One"]), src.replace(`    "Two",\n    'Three'\n`, ""));
+  assert.match(set(["a", "x", "b"], "one"), /one: \["a", "x", "b"\]/);
+  assert.match(set(["b"], "one"), /one: \["b"\]/);
+  assert.match(set([], "one"), /one: \[\]/);
+  assert.match(set(["z"], "one", set([], "one")), /one: \["z"\]/);
+  assert.match(set(["a", "b", "c".repeat(120)], "one"), /one: \[\n    "a",\n    "b",\n    "c+",\n  \],/);
+});
+
+test("lists keep Windows line endings", () => {
+  const src = `export const S = {\r\n  steps: [\r\n    "One", // first\r\n    "Two",\r\n  ],\r\n};\r\n`;
+  for (const v of [["One", "Two", "Three"], ["Zero", "One", "Two"], ["One", "x", "Two"], ["Two"]]) {
+    const out = setValue(src, ["S", "steps"], v);
+    assert.doesNotMatch(out, /[^\r]\n/);
+    assert.deepEqual(v.map((_, i) => read(out, ["S", "steps", i])), v);
+  }
+});
+
+test("a list item that's an expression is left alone", () => {
+  const src = "const S = {\n  a: [`x ${n}`, \"b\"],\n};\n";
+  const base = ["x 1", "b"];
+  assert.match(setValue(src, ["S", "a"], ["x 1", "b", "c"], { base }), /\[`x \$\{n\}`, "b", "c"\]/);
+  assert.throws(() => setValue(src, ["S", "a"], ["y", "b"], { base }), /isn't a plain string/);
+});

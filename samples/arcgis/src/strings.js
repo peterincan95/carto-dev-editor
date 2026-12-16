@@ -50,6 +50,11 @@ export const STRINGS = {
     toMap: "2D map",
   },
   // Placeholders: lorem ipsum until the copy is written
+  tips: [
+    "Lorem ipsum dolor sit amet, consectetur adipiscing elit.",
+    "Sed do eiusmod tempor incididunt ut labore.",
+    "Ut enim ad minim veniam, quis nostrud.",
+  ],
   scene: {
     pageTitle: "Lorem ipsum dolor · 3D",
     subtitle: "Lorem ipsum dolor sit amet, consectetur adipiscing elit",

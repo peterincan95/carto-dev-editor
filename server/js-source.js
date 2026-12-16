@@ -280,8 +280,10 @@ export function evalLiteral(text) {
 /**
  * Set the value at `path`, or delete its key with remove. A key missing from
  * its object is added (on the object's last line). Returns the new source.
+ * An array of strings replacing an array is changed item by item, so the rest
+ * of it keeps its layout, quotes and comments; base is what the page had there.
  */
-export function setValue(src, path, value, { remove = false } = {}) {
+export function setValue(src, path, value, { remove = false, base = null } = {}) {
   const at = locate(src, path);
   if (at.missing !== undefined) {
     if (remove) return src;
@@ -291,6 +293,10 @@ export function setValue(src, path, value, { remove = false } = {}) {
   const old = src.slice(at.start, at.end);
   if (old.startsWith("`") && old.includes("${")) {
     throw new Error(`${pathText(path)} is a template literal with placeholders, so it can't be replaced here.`);
+  }
+  if (old.startsWith("[") && Array.isArray(value) && value.length && value.every((v) => typeof v === "string")) {
+    const out = setStrings(src, path, at, value, base);
+    if (out != null) return out;
   }
   const lineStart = src.lastIndexOf("\n", at.start - 1) + 1;
   const text = serialize(value, old, src.slice(lineStart).match(/^[ \t]*/)[0]);
@@ -302,6 +308,90 @@ export function setValue(src, path, value, { remove = false } = {}) {
     rest = gap[1] + " ".repeat(pad) + rest.slice(gap[0].length);
   }
   return src.slice(0, at.start) + text + rest;
+}
+
+/** Does the array at path still hold these strings? Items that aren't literals can't be told, so they pass. */
+export function sameStrings(src, path, strings) {
+  const at = locate(src, path);
+  if (at.missing !== undefined || src[at.start] !== "[") return false;
+  const { items } = arrayItems(src, at.start);
+  return items.length === strings.length && items.every((it, i) => {
+    const v = evalLiteral(src.slice(it.start, it.end));
+    return v === undefined || v === strings[i];
+  });
+}
+
+// Change an array's strings item by item. Null when it isn't a plain array of strings (it's then rewritten whole).
+function setStrings(src, path, at, value, base) {
+  const open = at.start;
+  const itemsNow = (s) => arrayItems(s, open).items;
+  const olds = itemsNow(src).map((it) => src.slice(it.start, it.end));
+  if (!olds.length) return null;
+  const was = olds.map((t, i) => evalLiteral(t) ?? (base?.length === olds.length ? base[i] : undefined));
+  if (was.some((v) => v !== undefined && typeof v !== "string")) return null;
+  // Only the items between the unchanged start and end are touched
+  let pre = 0, suf = 0;
+  while (pre < was.length && pre < value.length && was[pre] === value[pre]) pre++;
+  while (suf < was.length - pre && suf < value.length - pre && was[was.length - 1 - suf] === value[value.length - 1 - suf]) suf++;
+  const from = olds.length - suf, to = value.length - suf;
+  for (let i = pre; i < from; i++) {
+    if (evalLiteral(olds[i]) === undefined && value[i] !== was[i]) {
+      throw new Error(`${pathText([...path, i])} isn't a plain string in the source, so it can't be replaced here.`);
+    }
+  }
+  const multi = src.slice(open, at.end).includes("\n");
+  const like = olds[Math.min(pre, olds.length - 1)];
+  let out = src;
+  const n = Math.min(from, to);
+  for (let i = from - 1; i >= n; i--) out = removeItem(out, open, i);
+  for (let i = n - 1; i >= pre; i--) {
+    if (value[i] === was[i]) continue;
+    const it = itemsNow(out)[i];
+    out = out.slice(0, it.start) + quoteLike(value[i], olds[i]) + out.slice(it.end);
+  }
+  for (let i = n; i < to; i++) out = insertItem(out, open, i, quoteLike(value[i], like));
+  // A one-line array that got too long: one item a line
+  const end = matchBracket(out, open);
+  const lineStart = out.lastIndexOf("\n", open) + 1;
+  if (!multi && value.length !== olds.length && end - lineStart > 120) {
+    const indent = out.slice(lineStart).match(/^[ \t]*/)[0];
+    const lines = itemsNow(out).map((it) => `${indent}  ${out.slice(it.start, it.end)},`);
+    out = `${out.slice(0, open)}[${newline(out)}${lines.join(newline(out))}${newline(out)}${indent}${out.slice(end)}`;
+  }
+  return out;
+}
+
+const newline = (src) => (src.includes("\r\n") ? "\r\n" : "\n");
+
+// An array item's place: whether it has its line to itself, and where its comma and line end
+function itemLine(src, it) {
+  const lineStart = src.lastIndexOf("\n", it.start - 1) + 1;
+  const eol = src.indexOf("\n", it.end);
+  const rest = src.slice(it.end, eol < 0 ? src.length : eol);
+  return {
+    own: eol >= 0 && !src.slice(lineStart, it.start).trim() && /^\s*,?\s*(\/\/[^\n]*)?$/.test(rest),
+    comma: /^\s*,/.test(rest), lineStart, eol, indent: src.slice(lineStart, it.start),
+  };
+}
+
+function insertItem(src, open, i, text) {
+  const { items } = arrayItems(src, open);
+  if (i === 0) {
+    const first = items[0], line = itemLine(src, first);
+    return `${src.slice(0, first.start)}${text},${line.own ? `${newline(src)}${line.indent}` : " "}${src.slice(first.start)}`;
+  }
+  const prev = items[i - 1], line = itemLine(src, prev);
+  if (!line.own) return `${src.slice(0, prev.end)}, ${text}${src.slice(prev.end)}`;
+  const eol = src[line.eol - 1] === "\r" ? line.eol - 1 : line.eol;
+  return `${src.slice(0, prev.end)}${line.comma ? "" : ","}${src.slice(prev.end, eol)}${newline(src)}${line.indent}${text}${line.comma ? "," : ""}${src.slice(eol)}`;
+}
+
+function removeItem(src, open, i) {
+  const { items } = arrayItems(src, open);
+  const it = items[i], line = itemLine(src, it);
+  if (line.own) return src.slice(0, line.lineStart) + src.slice(line.eol + 1);
+  if (i > 0) return src.slice(0, items[i - 1].end) + src.slice(it.end);
+  return src.slice(0, it.start) + src.slice(items[1]?.start ?? it.end);
 }
 
 function addKey(src, open, key, value) {

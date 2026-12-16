@@ -16,8 +16,10 @@
 // take value edits, `css` files take css edits (Style mode).
 import fs from "node:fs";
 import path from "node:path";
-import { setValue, locate, evalLiteral, pathText, describeValues } from "./js-source.js";
+import { setValue, sameStrings, locate, evalLiteral, pathText, describeValues } from "./js-source.js";
 import { setRule, readBody, sameBody } from "./css-source.js";
+
+const changedError = (edit) => new Error(`${pathText(edit.path)} changed in the file since the page loaded it. Reload to pick up the change, then edit again.`);
 
 export function createHandlers({ root, copy = [], config = [], css = [], onWrite = () => {} }) {
   const resolve = (f) => path.resolve(root, f);
@@ -31,17 +33,19 @@ export function createHandlers({ root, copy = [], config = [], css = [], onWrite
   function applyEdit(src, edit) {
     if (edit.kind === "value") {
       if (!Array.isArray(edit.path) || edit.path.length < 1) throw new Error("No path to set.");
-      // Only simple values are compared (objects and arrays in the source aren't evaluated)
+      // Simple values and arrays of strings are compared (other objects and arrays aren't evaluated)
       if ("expect" in edit && (edit.expect === null || typeof edit.expect !== "object")) {
         const at = locate(src, edit.path);
         const present = at.missing === undefined;
         const now = present ? evalLiteral(src.slice(at.start, at.end)) : undefined;
         const comparable = !present || now !== undefined;   // not a literal (an expression): can't tell
         if (comparable && now !== edit.expect) {
-          throw new Error(`${pathText(edit.path)} changed in the file since the page loaded it. Reload to pick up the change, then edit again.`);
+          throw changedError(edit);
         }
       }
-      return setValue(src, edit.path, edit.value, { remove: !!edit.remove });
+      const isList = Array.isArray(edit.expect) && edit.expect.every((s) => typeof s === "string");
+      if (isList && !sameStrings(src, edit.path, edit.expect)) throw changedError(edit);
+      return setValue(src, edit.path, edit.value, { remove: !!edit.remove, base: isList ? edit.expect : null });
     }
     if (edit.kind === "css") {
       if (typeof edit.selector !== "string" || !edit.selector.trim()) throw new Error("No selector.");

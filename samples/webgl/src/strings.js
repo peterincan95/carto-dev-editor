@@ -4,6 +4,12 @@ export const STRINGS = {
   title: "Ridge Survey Season",
   subtitle: "Flight and ground tracks across the upper basin",
   intro: "Every track logged by the survey team this season, replayed over the terrain. Helicopters ferry crews between camps, ground crews walk the transects, and drones fly the mapping grids.",
+  // Placeholders: lorem ipsum until the copy is written
+  steps: [
+    "Lorem <strong>ipsum</strong> dolor sit amet.",
+    "Consectetur adipiscing elit, sed do eiusmod.",
+    "Tempor incididunt ut labore et dolore.",
+  ],
   legend: {
     tracks: "Movement",
     sites: "Locations",

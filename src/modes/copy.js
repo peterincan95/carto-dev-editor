@@ -12,6 +12,11 @@
 // lists, superscript...), and the string is saved with its markup. Other
 // strings stay plain text.
 //
+// Lists: an array of strings the page shows as a <ul> or <ol> is one block
+// (src/copy-list.js): clicking any item edits the whole list, so items can be
+// added, removed and reordered. A change to any string of an array is kept and
+// saved as a change to the array.
+//
 // Edits change the string in the module's own object, so text the app builds
 // later uses the new value, and every place on the page showing the old text.
 // Saving writes the string literal in the file by its path (STRINGS.legend.title).
@@ -24,6 +29,7 @@ import { h, icon, aiRequest } from "../ui.js";
 import { trackedReview } from "../proofread.js";
 import { sanitize, plainText, isRich } from "../shared/rich.js";
 import { richEditor } from "../rich-editor.js";
+import { itemText, listView, listViews, isRichList, setListItems, listHtml, listItems } from "../copy-list.js";
 
 const ATTRS = ["title", "aria-label", "placeholder", "alt", "aria-description"];
 const DATA_HIGHLIGHT = "dev-editor-data";
@@ -32,21 +38,32 @@ const squash = (s) => s.replace(/\s+/g, " ").trim();
 const RICH = "[data-rich]";
 const pathText = (path) => path.map((p, i) => (i === 0 ? p : typeof p === "number" ? `[${p}]` : `.${p}`)).join("");
 
-// Every string in the copy modules: [{ file, path, value, set(v) }]
+// Every string in the copy modules: [{ file, path, value, set(v), list?, index? }].
+// An array of strings comes first as an entry of its own, whose value is the
+// array's strings; list on each of them points to it.
 function collect(sources) {
   const out = [];
   for (const { file, module } of sources) {
     const seen = new Set();
-    const walk = (value, path, parent, key) => {
+    const walk = (value, path, parent, key, list = null) => {
       if (typeof value === "string") {
         out.push({
           file, path, value,
           // Module exports themselves can't be reassigned from outside; their contents can
           set: parent ? (v) => { parent[key] = v; } : null,
+          ...(list ? { list, index: key } : {}),
         });
       } else if (value && typeof value === "object" && !seen.has(value) && !(value instanceof Node)) {
         seen.add(value);
-        if (Array.isArray(value)) value.forEach((v, i) => walk(v, [...path, i], value, i));
+        if (Array.isArray(value)) {
+          let entry = null;
+          if (value.every((v) => typeof v === "string")) {
+            // Changed in place: the app may hold the array itself
+            entry = { file, path, value: [...value], isList: true, set: (v) => { value.splice(0, value.length, ...v); } };
+            out.push(entry);
+          }
+          value.forEach((v, i) => walk(v, [...path, i], value, i, entry));
+        }
         else for (const k of Object.keys(value)) walk(value[k], [...path, k], value, k);
       }
     };
@@ -103,6 +120,16 @@ function patchPage(from, to) {
   if (document.title === from) document.title = to;
 }
 
+// Show a changed array wherever the page shows it as a list, else each changed string
+function patchList(from, to, emptied) {
+  const views = from.length ? listViews(from) : [...emptied].filter((v) => v.el.isConnected);
+  for (const v of views) {
+    setListItems(v, to);
+    if (!to.length) emptied.add(v);
+  }
+  if (!views.length && from.length === to.length) from.forEach((s, i) => patchPage(s, to[i]));
+}
+
 export const copyMode = {
   id: "copy",
   label: "Copy",
@@ -121,6 +148,7 @@ export const copyMode = {
       byShown = new Map();
       const add = (map, k, e) => { if (!k) return; if (!map.has(k)) map.set(k, []); map.get(k).push(e); };
       for (const e of entries) {
+        if (e.isList) continue;
         add(byText, e.value.trim(), e);
         add(byShown, plainText(e.value), e);
       }
@@ -129,13 +157,35 @@ export const copyMode = {
     const shownRich = (value) => [...document.querySelectorAll(RICH)].some((el) => squash(el.textContent) === plainText(value));
     const keyOf = (e) => `value|${e.file}|${pathText(e.path)}`;
 
+    // ---- Lists
+    const seenLists = new Set();     // keys of arrays the page has shown as a list
+    const emptied = new Map();       // key -> the lists on the page left with no items
+    const emptiedOf = (key) => { if (!emptied.has(key)) emptied.set(key, new Set()); return emptied.get(key); };
+    // The list at an element, if its items are an array of copy: { view, entries }
+    function listAt(el) {
+      const list = el?.closest?.("ul, ol");
+      if (!list || list.closest("[data-dev-editor]")) return null;
+      const hits = entries.filter((e) => e.isList && listView(list, e.value));
+      if (!hits.length) return null;
+      hits.forEach((e) => seenLists.add(keyOf(e)));
+      return { view: listView(list, hits[0].value), entries: hits };
+    }
+    // Is this array edited as a list? (Other arrays, e.g. a table's column names, stay separate strings)
+    function editsAsList(e) {
+      if (!e.value.length || seenLists.has(keyOf(e))) return true;
+      if (!listViews(e.value).length) return false;
+      seenLists.add(keyOf(e));
+      return true;
+    }
+
     // Grey out text that isn't copy, and keep that up to date as the page changes
     let observer = null, timer = 0;
     function markData() {
       if (!window.CSS?.highlights) return;
       const isCopy = (n) => {
         const rich = n.parentElement.closest(RICH);
-        return rich ? byShown.has(squash(rich.textContent)) : byText.has(n.nodeValue.trim());
+        if (rich ? byShown.has(squash(rich.textContent)) : byText.has(n.nodeValue.trim())) return true;
+        return !!n.parentElement.closest("li") && !!listAt(n.parentElement);
       };
       const ranges = pageText().filter((n) => !isCopy(n)).map((n) => {
         const r = new Range();
@@ -150,7 +200,10 @@ export const copyMode = {
       const found = [];
       const hit = textAt(e.clientX, e.clientY);
       const rich = (hit?.node.parentElement ?? (e.target instanceof Element ? e.target : null))?.closest(RICH);
-      if (rich && !rich.closest("[data-dev-editor]")) {
+      const list = listAt(hit?.node.parentElement ?? (e.target instanceof Element ? e.target : null));
+      if (list) {
+        found.push({ kind: "list", el: list.view.el, view: list.view, rect: list.view.el.getBoundingClientRect(), value: list.entries[0].value, entries: list.entries });
+      } else if (rich && !rich.closest("[data-dev-editor]")) {
         const value = squash(rich.textContent);
         found.push({ kind: "rich", el: rich, rect: rich.getBoundingClientRect(), value, entries: byShown.get(value) ?? [] });
       } else if (hit) {
@@ -180,6 +233,12 @@ export const copyMode = {
       return (v) => {
         const entry = collect(ui.options.copy).find((e) => e.file === edit.file && e.path.join("|") === edit.path.join("|"));
         if (!entry?.set) return;
+        if (entry.isList) {
+          const shown = entry.value;
+          entry.set(v);
+          patchList(shown, v, emptiedOf(keyOf(entry)));
+          return reindex();
+        }
         const shown = entry.value;
         entry.set(v);
         patchPage(shown, v);
@@ -190,13 +249,23 @@ export const copyMode = {
     // One commit for a set of string changes: [{ entry, to }]
     function commit(changes) {
       if (!changes.length) return;
-      const label = changes.length === 1 ? `copy "${clip(changes[0].entry.value)}"` : `${changes.length} copy edits`;
-      const list = changes.map(({ entry, to }) => {
+      const nameOf = (e) => clip(e.isList ? itemText(e.value[0] ?? "") || pathText(e.path) : e.value);
+      const label = changes.length === 1 ? `copy "${nameOf(changes[0].entry)}"` : `${changes.length} copy edits`;
+      // A string of an array changes the array
+      const whole = new Map();
+      for (const { entry, to } of changes) {
+        if (!entry.list) { whole.set(entry, to); continue; }
+        const items = whole.get(entry.list) ?? [...entry.list.value];
+        items[entry.index] = to;
+        whole.set(entry.list, items);
+      }
+      const list = [...whole].map(([entry, to]) => {
         const from = entry.value;
         const apply = (v, prev) => {
           entry.set?.(v);
           entry.value = v;
-          patchPage(prev, v);
+          if (entry.isList) patchList(prev, v, emptiedOf(keyOf(entry)));
+          else patchPage(prev, v);
         };
         apply(to, from);
         return { key: keyOf(entry), edit: { kind: "value", file: entry.file, path: entry.path }, from, to, apply };
@@ -208,7 +277,7 @@ export const copyMode = {
 
     // A field editing one string, with the places it's used
     function field(item) {
-      if (item.kind === "rich") return richField(item);
+      if (item.kind === "rich" || item.kind === "list") return richField(item);
       const multi = item.value.includes("\n") || item.value.length > 60;
       const box = multi || item.kind === "text"
         ? h("textarea", { class: "ed-textarea", rows: Math.min(8, Math.ceil(item.value.length / 44) + 1), spellcheck: true })
@@ -243,16 +312,21 @@ export const copyMode = {
       };
     }
 
-    // A rich text field: the string's HTML in the rich editor
+    // A rich text field: the string's HTML, or a whole list, in the rich editor
     function richField(item) {
-      const source = item.entries[0].value;
-      const editor = richEditor(source, { onInput: (v) => item.onInput?.(v) });
+      const isList = item.kind === "list";
+      const rich = !isList || isRichList(item.view, item.value);
+      const tag = item.view?.el.tagName.toLowerCase() ?? "ul";
+      const editor = isList
+        ? richEditor(listHtml(item.value, { tag, rich }), { onInput: (v) => item.onInput?.(listItems(v, { rich })), list: tag, plain: !rich })
+        : richEditor(item.entries[0].value, { onInput: (v) => item.onInput?.(v) });
+      const source = isList ? editor.value() : item.entries[0].value.trim();
       const where = item.entries.map((entry) => ({ entry, check: h("input", { type: "checkbox", checked: true }) }));
       return {
         item, where, editor, box: editor.el,
         el: h("div", { class: "ed-field" },
           h("div", { class: "ed-field-head" },
-            h("span", { class: "ed-field-label" }, "Rich text"),
+            h("span", { class: "ed-field-label" }, isList ? "List" : "Rich text"),
             where.length === 1 ? h("span", { class: "ed-path", title: item.entries[0].file }, pathText(item.entries[0].path)) : null,
             where.length > 1 ? h("span", { class: "ed-tag", title: "The same text is used by more than one string" }, `${where.length} strings`) : null),
           editor.el,
@@ -265,8 +339,8 @@ export const copyMode = {
         set: (v) => editor.setValue(v),
         changes() {
           const to = editor.value();
-          if (to === source.trim()) return [];
-          return where.filter((w) => w.check.checked).map(({ entry }) => ({ entry, to }));
+          if (to === source) return [];
+          return where.filter((w) => w.check.checked).map(({ entry }) => ({ entry, to: isList ? listItems(to, { rich }) : to }));
         },
       };
     }
@@ -278,7 +352,10 @@ export const copyMode = {
       // Live preview while typing, on the element that was clicked
       for (const f of fields) {
         const { item, box } = f;
-        if (item.kind === "rich") {
+        if (item.kind === "list") {
+          f.revert = () => setListItems(item.view, item.value);
+          item.onInput = (v) => setListItems(item.view, v);
+        } else if (item.kind === "rich") {
           const before = item.el.innerHTML;
           f.revert = () => { item.el.innerHTML = before; };
           item.onInput = (v) => { item.el.innerHTML = sanitize(v); };
@@ -307,7 +384,7 @@ export const copyMode = {
         const hide = f.editor ? f.editor.el : f.box;
         let r = null, done = false;
         r = trackedReview({
-          original, corrected, notes, rich: f.item.kind === "rich",
+          original, corrected, notes, rich: !!f.editor,
           onChange: (v) => { f.set(v); if (r) popup.setStatus(""); },
           onDone: (v) => {
             done = true;
@@ -325,7 +402,7 @@ export const copyMode = {
       proofBtn.addEventListener("click", async () => {
         if (req) return req.cancel();
         for (const r of [...reviews.values()]) r.finish();
-        const items = fields.map((f, i) => ({ id: `s${i}`, text: f.get(), rich: f.item.kind === "rich", path: pathText(f.item.entries[0].path) }));
+        const items = fields.map((f, i) => ({ id: `s${i}`, text: f.get(), rich: !!f.editor, path: pathText(f.item.entries[0].path) }));
         req = aiRequest("ai-proofread", { items }, "Proofreading");
         proofText.textContent = "Cancel";
         popup.setStatus("");
@@ -359,9 +436,9 @@ export const copyMode = {
       const popup = ui.popup.open({
         title: "Edit copy",
         subtitle: `<${target.tagName.toLowerCase()}>`,
-        body: [...fields.map((f) => f.el), h("p", { class: "ed-note" }, fields.some((f) => f.editor)
+        body: [...fields.map((f) => f.el), h("p", { class: "ed-note" }, fields.some((f) => f.editor && !f.editor.plain)
           ? "Ctrl+B bold, Ctrl+I italic, Ctrl+K link, Shift+Enter line break. Ctrl+Enter applies."
-          : "Plain text. Ctrl+Enter applies.")],
+          : fields.some((f) => f.editor) ? "Ctrl+Enter applies." : "Plain text. Ctrl+Enter applies.")],
         at,
         wide: fields.some((f) => f.editor),
         sizeKey: fields.some((f) => f.editor) ? "copy-rich" : "copy",
@@ -381,24 +458,32 @@ export const copyMode = {
       reindex();
       const search = h("input", { class: "ed-input", type: "search", placeholder: "Search copy or keys", "aria-label": "Search copy" });
       const list = h("div", { class: "ed-rows" });
+      // A list is one row; its strings aren't listed apart
+      const rows = () => entries.filter((e) => (e.isList ? editsAsList(e) : !e.list || !editsAsList(e.list)));
+      const textOf = (e) => (e.isList ? e.value.map(itemText).join(" · ") : e.value);
+      const edited = (e) => {
+        const now = ui.session.valueOf(keyOf(e.list ?? e));
+        if (now === undefined) return null;
+        return !e.list || ui.session.list().find((p) => p.key === keyOf(e.list))?.base?.[e.index] !== e.value || null;
+      };
       const render = () => {
         const q = search.value.trim().toLowerCase();
-        const shown = entries.filter((e) => !q || e.value.toLowerCase().includes(q) || pathText(e.path).toLowerCase().includes(q));
+        const shown = rows().filter((e) => !q || textOf(e).toLowerCase().includes(q) || pathText(e.path).toLowerCase().includes(q));
         list.replaceChildren(...(shown.length ? shown.map((e) => h("button", {
-          type: "button", class: "ed-row", "data-edited": ui.session.valueOf(keyOf(e)) !== undefined || null,
+          type: "button", class: "ed-row", "data-edited": edited(e),
           onclick: () => editOne(e),
-        }, h("span", { class: "ed-row-main" }, (isRich(e.value) ? plainText(e.value) : e.value) || "(empty)"), h("span", { class: "ed-row-meta" }, `${pathText(e.path)} · ${e.file}`)))
+        }, h("span", { class: "ed-row-main" }, (e.isList ? textOf(e) : isRich(e.value) ? plainText(e.value) : e.value) || "(empty)"), h("span", { class: "ed-row-meta" }, `${pathText(e.path)} · ${e.file}`)))
           : [h("p", { class: "ed-note", style: "padding:8px" }, "No copy matches.")]));
       };
       search.addEventListener("input", render);
       const show = () => {
         render();
-        popup.update({ title: "All copy", subtitle: `${entries.length} strings`, body: [search, list] });
+        popup.update({ title: "All copy", subtitle: `${rows().length} strings`, body: [search, list] });
         search.focus();
       };
       function editOne(e) {
-        const rich = isRich(e.value) || shownRich(e.value);
-        const f = field({ kind: rich ? "rich" : "text", value: e.value, entries: [e] });
+        const rich = !e.isList && (isRich(e.value) || shownRich(e.value));
+        const f = field({ kind: e.isList ? "list" : rich ? "rich" : "text", view: e.isList ? (e.value.length ? listViews(e.value) : [...emptiedOf(keyOf(e))])[0] ?? null : undefined, value: e.value, entries: [e] });
         f.box.addEventListener("keydown", (ev) => {
           if (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey)) applyBtn.click();
         });
@@ -441,7 +526,7 @@ export const copyMode = {
         const found = copyAt(e);
         if (!found.length) return ui.highlight.hide();
         const first = found.find((f) => f.entries.length) ?? found[0];
-        if (first.entries.length) ui.highlight.show(first.rect, first.kind === "text" ? pathText(first.entries[0].path) : first.kind === "rich" ? `rich · ${pathText(first.entries[0].path)}` : `[${first.attrs.join(", ")}] ${pathText(first.entries[0].path)}`);
+        if (first.entries.length) ui.highlight.show(first.rect, first.kind === "text" ? pathText(first.entries[0].path) : first.kind === "list" ? `list · ${pathText(first.entries[0].path)}` : first.kind === "rich" ? `rich · ${pathText(first.entries[0].path)}` : `[${first.attrs.join(", ")}] ${pathText(first.entries[0].path)}`);
         else ui.highlight.show(first.rect, "data · not copy", "muted");
       },
       pick(e) {

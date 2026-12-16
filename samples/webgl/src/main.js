@@ -20,7 +20,9 @@ document.title = STRINGS.pageTitle;
 // Rich strings (data-rich) are a little HTML: see rich.js
 for (const el of document.querySelectorAll("[data-copy]")) {
   const value = get(el.dataset.copy);
-  if (el.hasAttribute("data-rich")) setRich(el, value);
+  if (Array.isArray(value)) {   // a list: one string per item, rich here
+    el.replaceChildren(...value.map((s) => { const li = document.createElement("li"); setRich(li, s); return li; }));
+  } else if (el.hasAttribute("data-rich")) setRich(el, value);
   else el.textContent = value;
 }
 for (const el of document.querySelectorAll("[data-copy-label]")) {

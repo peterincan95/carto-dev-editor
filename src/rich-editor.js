@@ -4,8 +4,13 @@
 // and line breaks (Shift+Enter), clear formatting, and an HTML source view.
 // The value is sanitized to the allowed tags; a single paragraph is unwrapped
 // so a one-line string stays inline.
+//
+// With list ("ul" or "ol") the field holds one list and nothing else: Enter
+// adds an item, Backspace in an empty one removes it. With plain too, its
+// items are plain text, so there's no toolbar.
 import { h } from "./ui.js";
 import { sanitize } from "./shared/rich.js";
+import { listHtml, listItems } from "./copy-list.js";
 
 // Tidy what contenteditable produces
 function tidy(html) {
@@ -35,7 +40,7 @@ const TOOLS = [
 ];
 
 /** A rich text field: { el, value(), setValue(html), focus() }. onInput(value) fires as it changes. */
-export function richEditor(html, { onInput = () => {} } = {}) {
+export function richEditor(html, { onInput = () => {}, list = null, plain = false } = {}) {
   const area = h("div", { class: "ed-rich", contenteditable: "true", spellcheck: "true", role: "textbox", "aria-multiline": "true", "aria-label": "Text" });
   area.innerHTML = sanitize(html);
   const source = h("textarea", { class: "ed-textarea ed-rich-source", spellcheck: false, hidden: true, "aria-label": "HTML" });
@@ -117,7 +122,7 @@ export function richEditor(html, { onInput = () => {} } = {}) {
   }
 
   const buttons = [];
-  const bar = h("div", { class: "ed-rich-bar", role: "toolbar", "aria-label": "Formatting" }, TOOLS.map((t) => {
+  const bar = h("div", { class: "ed-rich-bar", role: "toolbar", "aria-label": "Formatting", hidden: plain || null }, TOOLS.filter((t) => !list || !/List$/.test(t.cmd ?? "")).map((t) => {
     if (t.sep) return h("span", { class: "ed-rich-sep" });
     const b = h("button", { type: "button", class: "ed-rich-btn", title: t.title, "aria-label": t.title, "data-cmd": t.cmd, style: t.style ?? null }, t.label);
     b.addEventListener("mousedown", (e) => e.preventDefault());   // keep the text selection
@@ -141,16 +146,77 @@ export function richEditor(html, { onInput = () => {} } = {}) {
   document.addEventListener("selectionchange", onSelection);
 
   area.addEventListener("focus", () => { try { document.execCommand("defaultParagraphSeparator", false, "p"); } catch { /* older browsers */ } });
+  // ---- List fields: keep the caret's text inside the list
+  const itemAt = () => {
+    let n = currentRange()?.startContainer;
+    if (n?.nodeType === Node.TEXT_NODE) n = n.parentElement;
+    const li = n?.closest?.("li");
+    return li && area.contains(li) ? li : null;
+  };
+  function caretAt(node, end) {
+    const r = document.createRange();
+    r.selectNodeContents(node);
+    r.collapse(!end);
+    const sel = selection();
+    sel.removeAllRanges();
+    sel.addRange(r);
+  }
+  function listKey(e) {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const range = currentRange(), li = itemAt();
+    if (!li || !range.collapsed) return;
+    const empty = !li.textContent.trim();
+    if (e.key === "Enter" && e.shiftKey) { if (plain) e.preventDefault(); }
+    else if (e.key === "Enter") { if (empty) e.preventDefault(); }   // would leave the list
+    else if (e.key === "Backspace") {
+      const before = range.cloneRange();
+      before.setStart(li, 0);
+      if (before.toString() || before.cloneContents().querySelector("br")) return;
+      const prev = li.previousElementSibling, next = li.nextElementSibling;
+      e.preventDefault();
+      if (empty && (prev || next)) { li.remove(); caretAt(prev ?? next, !!prev); fire(); }
+      else if (prev) {
+        // Join the item above
+        const r = document.createRange();
+        if (!prev.textContent.trim()) prev.replaceChildren();
+        r.selectNodeContents(prev);
+        r.collapse(false);
+        const node = r.startContainer, at = r.startOffset;
+        prev.append(...li.childNodes);
+        li.remove();
+        r.setStart(node, at);
+        r.collapse(true);
+        selection().removeAllRanges();
+        selection().addRange(r);
+        fire();
+      }
+    }
+  }
+  // Text typed after everything was deleted goes back into an item
+  function keepList() {
+    const one = area.children.length === 1 && area.firstElementChild.matches("ul, ol") && area.childNodes.length === 1;
+    if (one && area.querySelector("li")) return;
+    const items = listItems(area.innerHTML, { rich: !plain });
+    area.innerHTML = listHtml(items.length ? items : [""], { tag: list, rich: !plain });
+    caretAt(area.querySelector("li:last-child"), true);
+  }
+  if (list) {
+    if (!area.querySelector("li")) area.innerHTML = listHtml([""], { tag: list });
+    area.addEventListener("keydown", listKey);
+    area.addEventListener("input", keepList);
+    if (plain) area.addEventListener("beforeinput", (e) => { if (e.inputType.startsWith("format")) e.preventDefault(); });
+  }
+
   area.addEventListener("input", fire);
   area.addEventListener("keydown", (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); openLink(); }
+    if (!plain && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); openLink(); }
   });
   // Pasting keeps the allowed formatting only
   area.addEventListener("paste", (e) => {
     const html = e.clipboardData?.getData("text/html");
     const text = e.clipboardData?.getData("text/plain") ?? "";
     e.preventDefault();
-    if (html) document.execCommand("insertHTML", false, sanitize(html));
+    if (html && !plain) document.execCommand("insertHTML", false, sanitize(html));
     else document.execCommand("insertText", false, text);
   });
   source.addEventListener("input", fire);
@@ -159,10 +225,14 @@ export function richEditor(html, { onInput = () => {} } = {}) {
     if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); linkRow.hidden = true; restore(); }
   });
 
-  function value() { return tidy(showingSource ? source.value : area.innerHTML); }
+  function value() {
+    const html = showingSource ? source.value : area.innerHTML;
+    return list ? listHtml(listItems(html, { rich: !plain }), { tag: list, rich: !plain }) : tidy(html);
+  }
 
   return {
     el: h("div", { class: "ed-rich-wrap" }, bar, linkRow, area, source),
+    plain,
     value,
     setValue(html) {
       area.innerHTML = sanitize(html);
