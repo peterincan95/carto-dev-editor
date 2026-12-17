@@ -32,11 +32,14 @@ Decide this first for every value a feature adds, and err towards Symbology:
    `data-copy`; text built in JS reads STRINGS when it's built.
    A bulleted or numbered list is an array of strings, one `<li>` each, so
    Copy mode edits it as one list.
+   Data inside copy is a `{name}` placeholder ("Under {max}%"), filled in when
+   shown, never strings joined in code: Copy mode locks only the data.
 2. **Look.** Every colour, size, opacity, width, ramp, duration and angle it
    uses goes in `src/config.js`, with a unit comment, read when drawing.
    No look values hard-coded in the drawing code.
 3. **Refresh.** `refresh()` applies them again: a changed value shows without
-   a reload.
+   a reload. It runs on every step of a drag: redraw only what changed, in
+   place, so nothing flickers (no new layers, images or elements).
 4. **Main settings.** For a global feature, add the one to three values that change its look most
    to `main` in the settings registration (a fog feature: its density, not its
    near and far clip). If the user has already put that value away with −,

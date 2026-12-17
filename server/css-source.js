@@ -112,6 +112,10 @@ export function setRule(src, { selector, occurrence = 0, body, add = false, remo
     const text = `${src.replace(/\s*$/, "")}\n\n${normSelector(selector)} {\n${lines("  ").join("\n")}\n}\n`;
     return text.replace(/^\n+/, "");
   }
+  // A rule written on one line stays on one, unless its new body has several
+  if (!/\n/.test(src.slice(rule.bodyStart, rule.bodyEnd)) && !/\n/.test(String(body).trim())) {
+    return `${src.slice(0, rule.bodyStart)} ${String(body).trim()} ${src.slice(rule.bodyEnd)}`;
+  }
   const indent = rule.indent + "  ";
   const newBody = `\n${lines(indent).join("\n")}\n${rule.indent}`;
   return src.slice(0, rule.bodyStart) + newBody + src.slice(rule.bodyEnd);

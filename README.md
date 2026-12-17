@@ -42,9 +42,10 @@ That's all Copy, Style and Global settings need. The AI features (Ask Claude in 
 
 - **Keep copy in the copy modules** as string values in exported objects (`export const STRINGS = { ... }`). Read them at render time (`STRINGS.legend.title`) rather than copying them into other variables at load, so edits show in text the app builds later.
 - **Render longer copy as rich text.** Copy `src/shared/rich.js` into the app, mark the element `data-rich`, and show the string with `setRich(el, value)` (it keeps only the allowed tags). Copy mode then gives that string the rich editor. Put strings that may hold paragraphs or lists in a block element (a `div`, not a `p`).
+- **Put data into copy with `{name}` placeholders** (`first: "Under {max}%"`), filled in when the text is shown, rather than joining strings in code: the words around the data can then be edited. A value may be drawn in an element of its own (`<b>12</b> jobs`). A string needs some words besides its data to be recognised on the page.
 - **Keep a list's copy in an array of strings** (`steps: ["...", "..."]`), one `<li>` per string. Copy mode then edits it as one list, with any number of items. Don't give each item its own key or rely on the number of items.
 - **Ignore its own map clicks and hovers while a mode is on**: `document.body.dataset.devEditorMode` is set then (e.g. `"copy"`).
-- **Keep its look in the config modules**, read when drawing, and redraw in one function (`refresh`), so the editor can change a value and call it.
+- **Keep its look in the config modules**, read when drawing, and redraw in one function (`refresh`), so the editor can change a value and call it. It's called many times a second while a slider or gradient stop is dragged, so redraw only the layers whose look changed, and change what's drawn in place: swapping a layer, image or texture for a new one shows a gap until it has loaded (flicker). For an ArcGIS `MediaLayer` raster, repaint the element's own canvas, then set its `animationOptions`, which makes ArcGIS take the picture again in the same frame (`samples/arcgis/src/main.js`).
 - **Draw symbol hierarchies with the resolver.** Copy `src/shared/resolve.js` into the app (it has no dependencies, so builds never depend on the editor) and work out each property with `effective([layer, group, cls], "color", { color: "lighten" })`.
 - **Draw layered symbols.** Set the plugin's `icons` option, copy `src/shared/symbol.js` into the app, and give a layer entry a prop of type `symbol` (listed in `own` at each level, like any prop). Keep the simple symbol as the fallback for levels with no symbol, and show symbols in a legend with `toSVG(...)`.
   - *ArcGIS:* draw a class with `toCIM(effective(chain, "symbol"), { color, size, opacity, icons: ICONS })`, importing `ICONS` from the icons module.
@@ -88,6 +89,7 @@ Drag the toolbar by its grip; it remembers where you put it. Drag a panel by its
 
 - Click text, or an element whose `title`, `aria-label`, `placeholder` or `alt` is copy. The popup shows each string with its key (`STRINGS.legend.heading`).
 - Text from data or code is greyed out while the mode is on, and can't be edited.
+- **Copy with data in it.** When a string has `{name}` placeholders ("Under {max}%"), only the filled-in values are greyed out. In the popup each value is a locked chip showing what's on the page (`25%`), and the words around it are edited freely, so "Under 25%" can become "<25%". The unit right beside a placeholder (`%`, `°`, `$`...) is locked with it. A change to the string changes every place that uses it, each keeping its own data.
 - When the same text is in more than one string, the popup lists them all, and you choose which ones change.
 - **All copy** (in the hint bar) lists every string, searchable, including ones not on screen (errors, notices, the page title).
 - **Lists.** An array of strings the page shows as a `<ul>` or `<ol>`, one per `<li>`, is one block: click any item to edit the whole list. Enter adds an item, Backspace in an empty one removes it, and an item can be cut and pasted elsewhere in the list. Items shown in `data-rich` elements, or holding markup, get the rich toolbar. Saving changes the array item by item, so untouched items keep their quotes and comments.
@@ -104,7 +106,7 @@ Drag the toolbar by its grip; it remembers where you put it. Drag a panel by its
   - **Keywords** (`position`, `display`, `text-align`...) have a dropdown of the property's values.
   - **Font stacks** are one box, whose dropdown opens the font picker (below).
   - The **+** under a rule searches every property the browser supports; picking one adds it at the element's current value. × on a row removes it.
-  - The `<>` button edits the rule as text instead, comments and all. Rows left with no value are dropped when you apply.
+  - The `<>` button edits the rule as text instead, comments and all: one declaration a line, nested rules indented, coloured as in VS Code. Text you edit is saved laid out that way; a rule you don't edit as text keeps the layout it has in the file. Rows left with no value are dropped when you apply.
 - Rules that only apply in a state (`:hover`, `:focus`, `::before`...) or in a media query that isn't on right now are included and tagged.
 - **Inherited** (collapsed) lists rules on the element's parents that set inherited properties (colour, font, line height...). Open one to edit it.
 - Click a `--variable` under a rule to see where it's defined and edit its value there, in the same boxes.
@@ -242,9 +244,13 @@ src/track.js         records which config values the page reads (loaded before t
 src/shared/resolve.js   the symbol hierarchy resolver: apps copy this file
 src/shared/rich.js   rich copy: sanitize and render a string's HTML; apps copy this file
 src/rich-editor.js   the rich text field Copy mode uses, for strings and whole lists
+src/copy-template.js copy with data in it ({name}): finding it on the page, changing the words around the data
+src/data-field.js    the locked data chips in Copy mode's text fields
 src/copy-list.js     arrays of copy shown as a list on the page: finding them, showing edits
 src/colors.js        colours for the picker: to #rrggbb and back in the original's format
 src/css-values.js    declarations in a rule body, value parts and their kinds, scrub steps, the property list
+src/css-text.js      laying out a rule body as text, and splitting it into parts to colour
+src/code-box.js      the CSS text box with coloured syntax
 src/declarations.js  Style mode's declaration rows and value boxes, the property search, suggestion marks
 src/proofread.js     Proofread's tracked changes and notes
 src/diff.js          word-level differences for tracked changes

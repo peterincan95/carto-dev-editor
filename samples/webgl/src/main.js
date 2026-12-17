@@ -440,9 +440,12 @@ function rampLegend(id, cfg) {
   a.textContent = number.format(cfg.rampMin);
   b.textContent = number.format(cfg.rampMax);
 }
-document.getElementById("count-tracks").textContent = trackData.length;
-document.getElementById("count-sites").textContent = siteData.length;
-document.getElementById("count-readings").textContent = readingData.length;
+// {count} is drawn in an element of its own
+for (const [key, data] of Object.entries({ tracks: trackData, sites: siteData, readings: readingData })) {
+  const [before, after] = STRINGS.readout[key].split("{count}");
+  const count = Object.assign(document.createElement("strong"), { textContent: data.length });
+  document.querySelector(`[data-count="${key}"]`).replaceChildren(before, count, after);
+}
 
 // ---------------------------------------------------------------- loop
 

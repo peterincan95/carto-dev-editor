@@ -32,9 +32,9 @@ export const STRINGS = {
     },
   },
   readout: {
-    tracks: "Tracks",
-    sites: "Sites",
-    readings: "Readings",
+    tracks: "Tracks {count}",
+    sites: "Sites {count}",
+    readings: "Readings {count}",
   },
   controls: {
     play: "Play",

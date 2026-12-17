@@ -4,6 +4,9 @@
 // Click a piece of text, or an element whose title, aria-label, placeholder
 // or alt is copy, to edit it. Text that isn't one of the copy strings comes
 // from data or code: it's greyed out while the mode is on, and can't be edited.
+// A string with {name} placeholders the app fills in ("Under {max}%") is copy
+// around data: only the filled-in values are greyed out and locked, and the
+// words around them are edited (src/copy-template.js, src/data-field.js).
 // "All copy" lists every string, including ones not on screen right now
 // (errors, notices, tooltips, the page title).
 //
@@ -29,6 +32,8 @@ import { h, icon, aiRequest } from "../ui.js";
 import { trackedReview } from "../proofread.js";
 import { sanitize, plainText, isRich } from "../shared/rich.js";
 import { richEditor } from "../rich-editor.js";
+import { hasData, sameData, findTemplate, refill, spotAt, spotOf, dataOf, spotRanges, rewriteSpot } from "../copy-template.js";
+import { dataField } from "../data-field.js";
 import { itemText, listView, listViews, isRichList, setListItems, listHtml, listItems } from "../copy-list.js";
 
 const ATTRS = ["title", "aria-label", "placeholder", "alt", "aria-description"];
@@ -102,8 +107,10 @@ function pageText() {
 }
 
 // Show `to` wherever the page shows `from`: rich elements, text, copy attributes, the page title
-function patchPage(from, to) {
+// (templates: every string with data in it, so a filled-in text is taken for the one it's closest to)
+function patchPage(from, to, templates = []) {
   if (from === to || !from) return;
+  if (hasData(from)) return patchData(from.trim(), to, [from.trim(), ...templates]);
   const shown = plainText(from);
   for (const el of document.querySelectorAll(RICH)) {
     if (!el.closest("[data-dev-editor]") && squash(el.textContent) === shown) el.innerHTML = sanitize(to);
@@ -120,14 +127,52 @@ function patchPage(from, to) {
   if (document.title === from) document.title = to;
 }
 
+// The same for a string with data in it: its words change, the data stays
+function patchData(from, to, templates) {
+  for (const el of document.querySelectorAll(RICH)) {
+    const spot = el.closest("[data-dev-editor]") ? null : spotOf(el, plainText(from));
+    if (spot) el.innerHTML = filled(to, dataOf(spot));
+  }
+  const done = new Set();
+  for (const n of pageText()) {
+    if (done.has(n) || n.parentElement.closest(RICH)) continue;
+    const spot = spotAt(n, templates);
+    if (spot?.template !== from) continue;
+    spot.nodes.forEach((x) => done.add(x));
+    rewriteSpot(spot, to);
+  }
+  const swap = (text) => {
+    const hit = text && findTemplate(templates, text);
+    return hit?.template === from ? refill(text, hit.spans, to) : null;
+  };
+  for (const el of document.querySelectorAll(ATTRS.map((a) => `[${a}]`).join(","))) {
+    if (el.closest("[data-dev-editor]")) continue;
+    for (const a of ATTRS) {
+      const v = swap(el.getAttribute(a));
+      if (v != null) el.setAttribute(a, v);
+    }
+  }
+  const title = swap(document.title);
+  if (title != null) document.title = title;
+}
+
+// Rich copy with its data filled in, as HTML
+function filled(html, data) {
+  const tpl = document.createElement("template");
+  tpl.innerHTML = sanitize(html);
+  const walker = document.createTreeWalker(tpl.content, NodeFilter.SHOW_TEXT);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) for (const [token, v] of data) n.nodeValue = n.nodeValue.replaceAll(token, v);
+  return tpl.innerHTML;
+}
+
 // Show a changed array wherever the page shows it as a list, else each changed string
-function patchList(from, to, emptied) {
+function patchList(from, to, emptied, templates) {
   const views = from.length ? listViews(from) : [...emptied].filter((v) => v.el.isConnected);
   for (const v of views) {
     setListItems(v, to);
     if (!to.length) emptied.add(v);
   }
-  if (!views.length && from.length === to.length) from.forEach((s, i) => patchPage(s, to[i]));
+  if (!views.length && from.length === to.length) from.forEach((s, i) => patchPage(s, to[i], templates));
 }
 
 export const copyMode = {
@@ -142,6 +187,7 @@ export const copyMode = {
     let entries = [];
     let byText = new Map();    // exact text -> entries (plain text nodes, attributes)
     let byShown = new Map();   // the text a string shows, markup stripped -> entries (rich elements)
+    let templates = [];        // the strings with data in them
     function reindex() {
       entries = collect(ui.options.copy);
       byText = new Map();
@@ -152,9 +198,18 @@ export const copyMode = {
         add(byText, e.value.trim(), e);
         add(byShown, plainText(e.value), e);
       }
+      templates = [...new Set(entries.filter((e) => !e.isList && hasData(e.value)).map((e) => e.value.trim()))];
+    }
+    // The string with data in it that a rich element shows: { spot, template }
+    function richData(el) {
+      for (const template of templates) {
+        const spot = spotOf(el, plainText(template));
+        if (spot) return { spot, template };
+      }
+      return null;
     }
     // Is a string shown by a rich element on the page right now?
-    const shownRich = (value) => [...document.querySelectorAll(RICH)].some((el) => squash(el.textContent) === plainText(value));
+    const shownRich = (value) => [...document.querySelectorAll(RICH)].some((el) => squash(el.textContent) === plainText(value) || (hasData(value) && !!spotOf(el, plainText(value))));
     const keyOf = (e) => `value|${e.file}|${pathText(e.path)}`;
 
     // ---- Lists
@@ -187,11 +242,22 @@ export const copyMode = {
         if (rich ? byShown.has(squash(rich.textContent)) : byText.has(n.nodeValue.trim())) return true;
         return !!n.parentElement.closest("li") && !!listAt(n.parentElement);
       };
-      const ranges = pageText().filter((n) => !isCopy(n)).map((n) => {
+      const ranges = [];
+      const done = new Set();
+      for (const n of pageText()) {
+        if (done.has(n) || isCopy(n)) continue;
+        // Copy with data in it: only the data
+        const rich = n.parentElement.closest(RICH);
+        const spot = rich ? richData(rich)?.spot : spotAt(n, templates);
+        if (spot) {
+          spot.nodes.forEach((x) => done.add(x));
+          ranges.push(...spotRanges(spot));
+          continue;
+        }
         const r = new Range();
         r.selectNodeContents(n);
-        return r;
-      });
+        ranges.push(r);
+      }
       CSS.highlights.set(DATA_HIGHLIGHT, new Highlight(...ranges));
     }
 
@@ -205,16 +271,31 @@ export const copyMode = {
         found.push({ kind: "list", el: list.view.el, view: list.view, rect: list.view.el.getBoundingClientRect(), value: list.entries[0].value, entries: list.entries });
       } else if (rich && !rich.closest("[data-dev-editor]")) {
         const value = squash(rich.textContent);
-        found.push({ kind: "rich", el: rich, rect: rich.getBoundingClientRect(), value, entries: byShown.get(value) ?? [] });
+        const data = byShown.has(value) ? null : richData(rich);
+        found.push({
+          kind: "rich", el: rich, rect: rich.getBoundingClientRect(), value, entries: byShown.get(value) ?? (data ? byText.get(data.template) : []),
+          data: data ? dataOf(data.spot) : null,
+        });
       } else if (hit) {
         const value = hit.node.nodeValue.trim();
-        found.push({ kind: "text", node: hit.node, rect: hit.rect, value, entries: byText.get(value) ?? [] });
+        const spot = byText.has(value) ? null : spotAt(hit.node, templates);
+        if (spot) found.push({ kind: "text", node: hit.node, spot, data: dataOf(spot), rect: spotRanges(spot, { whole: true })[0].getBoundingClientRect(), value: spot.template, entries: byText.get(spot.template) });
+        else found.push({ kind: "text", node: hit.node, rect: hit.rect, value, entries: byText.get(value) ?? [] });
       }
       let el = e.target instanceof Element ? e.target : null;
       for (let depth = 0; el && el !== document.body && depth < 4; depth++, el = el.parentElement) {
         for (const a of ATTRS) {
           const v = el.getAttribute(a)?.trim();
-          if (!v || !byText.has(v)) continue;
+          if (!v) continue;
+          if (!byText.has(v)) {
+            const fill = findTemplate(templates, v);
+            const same = found.find((f) => f.el === el && f.shown === v);
+            if (same) same.attrs.push(a);
+            else if (fill && !found.some((f) => f.attrs?.includes(a) && f.shown === v)) {
+              found.push({ kind: "attr", attrs: [a], el, shown: v, spans: fill.spans, data: dataOf({ ...fill, text: v }), value: fill.template, entries: byText.get(fill.template), rect: el.getBoundingClientRect() });
+            }
+            continue;
+          }
           // Attributes of one element showing the same string share a field
           const same = found.find((f) => f.el === el && f.value === v);
           if (same) same.attrs.push(a);
@@ -236,12 +317,12 @@ export const copyMode = {
         if (entry.isList) {
           const shown = entry.value;
           entry.set(v);
-          patchList(shown, v, emptiedOf(keyOf(entry)));
+          patchList(shown, v, emptiedOf(keyOf(entry)), templates);
           return reindex();
         }
         const shown = entry.value;
         entry.set(v);
-        patchPage(shown, v);
+        patchPage(shown, v, templates);
         reindex();
       };
     });
@@ -264,8 +345,8 @@ export const copyMode = {
         const apply = (v, prev) => {
           entry.set?.(v);
           entry.value = v;
-          if (entry.isList) patchList(prev, v, emptiedOf(keyOf(entry)));
-          else patchPage(prev, v);
+          if (entry.isList) patchList(prev, v, emptiedOf(keyOf(entry)), templates);
+          else patchPage(prev, v, templates);
         };
         apply(to, from);
         return { key: keyOf(entry), edit: { kind: "value", file: entry.file, path: entry.path }, from, to, apply };
@@ -279,7 +360,7 @@ export const copyMode = {
     function field(item) {
       if (item.kind === "rich" || item.kind === "list") return richField(item);
       const multi = item.value.includes("\n") || item.value.length > 60;
-      const box = multi || item.kind === "text"
+      const box = hasData(item.value) ? dataField(item.value, item.data) : multi || item.kind === "text"
         ? h("textarea", { class: "ed-textarea", rows: Math.min(8, Math.ceil(item.value.length / 44) + 1), spellcheck: true })
         : h("input", { class: "ed-input", type: "text", spellcheck: true });
       box.value = item.value;
@@ -306,7 +387,7 @@ export const copyMode = {
         // The changes this field would commit
         changes() {
           const to = box.value.replace(/\s+$/, "");
-          if (to === item.value.trim()) return [];
+          if (to === item.value.trim() || !sameData(to, item.value)) return [];
           return where.filter((w) => w.check.checked).map(({ entry }) => ({ entry, to }));
         },
       };
@@ -319,7 +400,7 @@ export const copyMode = {
       const tag = item.view?.el.tagName.toLowerCase() ?? "ul";
       const editor = isList
         ? richEditor(listHtml(item.value, { tag, rich }), { onInput: (v) => item.onInput?.(listItems(v, { rich })), list: tag, plain: !rich })
-        : richEditor(item.entries[0].value, { onInput: (v) => item.onInput?.(v) });
+        : richEditor(item.entries[0].value, { data: item.data, onInput: (v) => item.onInput?.(v) });
       const source = isList ? editor.value() : item.entries[0].value.trim();
       const where = item.entries.map((entry) => ({ entry, check: h("input", { type: "checkbox", checked: true }) }));
       return {
@@ -358,7 +439,14 @@ export const copyMode = {
         } else if (item.kind === "rich") {
           const before = item.el.innerHTML;
           f.revert = () => { item.el.innerHTML = before; };
-          item.onInput = (v) => { item.el.innerHTML = sanitize(v); };
+          item.onInput = (v) => { item.el.innerHTML = item.data ? filled(v, item.data) : sanitize(v); };
+        } else if (item.spot) {
+          const before = item.spot.nodes.map((n) => n.nodeValue);
+          f.revert = () => item.spot.nodes.forEach((n, i) => { n.nodeValue = before[i]; });
+          box.addEventListener("input", () => { f.revert(); rewriteSpot(item.spot, box.value); });
+        } else if (item.spans) {
+          f.revert = () => item.attrs.forEach((a) => item.el.setAttribute(a, item.shown));
+          box.addEventListener("input", () => item.attrs.forEach((a) => item.el.setAttribute(a, refill(item.shown, item.spans, box.value))));
         } else if (item.kind === "text") {
           const full = item.node.nodeValue;
           const lead = full.match(/^\s*/)[0], trail = full.match(/\s*$/)[0];

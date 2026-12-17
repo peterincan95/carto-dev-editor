@@ -8,7 +8,11 @@
 // With list ("ul" or "ol") the field holds one list and nothing else: Enter
 // adds an item, Backspace in an empty one removes it. With plain too, its
 // items are plain text, so there's no toolbar.
+//
+// Data in the text ({name}) is a locked chip; data says what each one shows.
 import { h } from "./ui.js";
+import { hasData, sameData } from "./copy-template.js";
+import { lockData, unlocked, guardData } from "./data-field.js";
 import { sanitize } from "./shared/rich.js";
 import { listHtml, listItems } from "./copy-list.js";
 
@@ -40,9 +44,14 @@ const TOOLS = [
 ];
 
 /** A rich text field: { el, value(), setValue(html), focus() }. onInput(value) fires as it changes. */
-export function richEditor(html, { onInput = () => {}, list = null, plain = false } = {}) {
+export function richEditor(html, { onInput = () => {}, list = null, plain = false, data = null } = {}) {
   const area = h("div", { class: "ed-rich", contenteditable: "true", spellcheck: "true", role: "textbox", "aria-multiline": "true", "aria-label": "Text" });
-  area.innerHTML = sanitize(html);
+  const locks = hasData(html);
+  const show = (html) => { area.innerHTML = sanitize(html); if (locks) lockData(area, data); guard?.reset(); };
+  const inside = () => (locks ? unlocked(area).innerHTML : area.innerHTML);
+  let guard = null;
+  show(html);
+  if (locks) guard = guardData(area);
   const source = h("textarea", { class: "ed-textarea ed-rich-source", spellcheck: false, hidden: true, "aria-label": "HTML" });
   const linkInput = h("input", { class: "ed-input", type: "url", placeholder: "https://", "aria-label": "Link address" });
   const linkRow = h("div", { class: "ed-rich-link", hidden: true }, linkInput,
@@ -103,8 +112,8 @@ export function richEditor(html, { onInput = () => {}, list = null, plain = fals
 
   function toggleSource() {
     showingSource = !showingSource;
-    if (showingSource) source.value = tidy(area.innerHTML);
-    else area.innerHTML = sanitize(source.value);
+    if (showingSource) source.value = tidy(inside());
+    else show(source.value);
     source.hidden = !showingSource;
     area.hidden = showingSource;
     buttons.forEach((b) => { if (b.dataset.cmd !== "source") b.disabled = showingSource; });
@@ -219,14 +228,20 @@ export function richEditor(html, { onInput = () => {}, list = null, plain = fals
     if (html && !plain) document.execCommand("insertHTML", false, sanitize(html));
     else document.execCommand("insertText", false, text);
   });
-  source.addEventListener("input", fire);
+  let goodSource = null;   // the HTML with all its data still there
+  source.addEventListener("focus", () => { goodSource = source.value; });
+  source.addEventListener("input", () => {
+    if (locks && !sameData(source.value, html)) source.value = goodSource;
+    goodSource = source.value;
+    fire();
+  });
   linkInput.addEventListener("keydown", (e) => {
     if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); applyLink(); }
     if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); linkRow.hidden = true; restore(); }
   });
 
   function value() {
-    const html = showingSource ? source.value : area.innerHTML;
+    const html = showingSource ? source.value : inside();
     return list ? listHtml(listItems(html, { rich: !plain }), { tag: list, rich: !plain }) : tidy(html);
   }
 
@@ -234,9 +249,10 @@ export function richEditor(html, { onInput = () => {}, list = null, plain = fals
     el: h("div", { class: "ed-rich-wrap" }, bar, linkRow, area, source),
     plain,
     value,
-    setValue(html) {
-      area.innerHTML = sanitize(html);
-      if (showingSource) source.value = tidy(area.innerHTML);
+    setValue(v) {
+      if (locks && !sameData(v, html)) return;
+      show(v);
+      if (showingSource) source.value = tidy(inside());
       fire();
     },
     focus: () => area.focus(),

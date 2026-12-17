@@ -7,7 +7,7 @@
 // ---- declarations
 
 // Index of `ch` in text[from, to), outside comments, strings and brackets; -1 if none
-function skipTo(text, from, to, stopAt) {
+export function skipTo(text, from, to, stopAt) {
   let depth = 0, quote = null;
   for (let i = from; i < to; i++) {
     const c = text[i];

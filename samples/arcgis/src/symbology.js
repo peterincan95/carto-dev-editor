@@ -137,12 +137,11 @@ export function parcelRenderer() {
 /** A ramp's legend: its gradient (banded when it has steps) and the values at its ends */
 export const rampLegend = (cfg) => ({ css: rampCss(cfg.colormap, cfg.reverseColormap, cfg.steps ?? 0), min: cfg.rampMin, max: cfg.rampMax });
 
-/** The elevation grid as an image, cell by cell along the ramp (into a new canvas) */
-export function paintElevation(grid) {
+/** The elevation grid as an image, cell by cell along the ramp. Pass the canvas to repaint it. */
+export function paintElevation(grid, canvas = document.createElement("canvas")) {
   const e = CONFIG.elevation;
-  const canvas = document.createElement("canvas");
-  canvas.width = grid.cols;
-  canvas.height = grid.rows;
+  if (canvas.width !== grid.cols) canvas.width = grid.cols;
+  if (canvas.height !== grid.rows) canvas.height = grid.rows;
   const ctx = canvas.getContext("2d");
   const img = ctx.createImageData(grid.cols, grid.rows);
   const lut = rampBytes(e.colormap, e.reverseColormap, 256);

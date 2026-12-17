@@ -1,7 +1,8 @@
 // Style mode: click an element to edit the stylesheet rules that style it.
 // Each rule is a list of declarations, each value in boxes (src/declarations.js:
 // scrub numbers, pick colours and keywords, search for a property to add), or
-// as text with the code button. Edits show live; Apply stages them, and Save
+// as text with the code button (laid out one declaration a line and coloured:
+// src/css-text.js). Edits show live; Apply stages them, and Save
 // writes each rule's body into its stylesheet (comments kept).
 //
 // The popup shows, for the element picked:
@@ -33,6 +34,8 @@ import { h, icon, iconButton, request, aiRequest, outOfScopeNote } from "../ui.j
 import { declarationEditor, valueBoxes } from "../declarations.js";
 import { dropEmpty, declChanges, applyDeclChanges } from "../css-values.js";
 import { normSelector } from "../shared/selector.js";
+import { formatCss } from "../css-text.js";
+import { codeBox } from "../code-box.js";
 
 const stripComments = (s) => s.replace(/\/\*[\s\S]*?\*\//g, "");
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -211,16 +214,22 @@ export const styleMode = {
       function ruleEditor(r, source, tags = [], role = "matches the element") {
         const original = r.rule.style.cssText;
         const ed = { r, original, source, role, dirty: false, editable: source != null, text: source ?? original.replace(/;\s*/g, ";\n").trim(), pending: new Map() };
-        const area = h("textarea", { class: "ed-code", spellcheck: false, readOnly: !ed.editable, hidden: ed.editable });
-        area.value = ed.text;
-        const fitArea = () => { area.rows = Math.min(14, area.value.split("\n").length + 1); };
-        fitArea();
+        const code = codeBox({ label: r.selector, readOnly: !ed.editable });
+        const area = code.area;
+        code.el.hidden = ed.editable;
+        code.set(formatCss(ed.text));
+        // The rule as typed, laid out; untouched text keeps the file's own layout
+        ed.tidy = () => { if (ed.typed) ed.text = formatCss(dropEmpty(ed.text)); };
         ed.update = () => {
           ed.dirty = true;
           r.rule.style.cssText = stripComments(ed.text);
           refreshVars(ed);
         };
-        area.addEventListener("input", () => { ed.text = area.value; ed.update(); });
+        area.addEventListener("input", () => {
+          ed.typed = !ed.editable || formatCss(area.value) !== formatCss(ed.source);
+          ed.text = ed.typed ? area.value : ed.source;
+          ed.update();
+        });
         area.addEventListener("click", () => {
           if (area.selectionStart !== area.selectionEnd) return;
           const name = varAt(area.value, area.selectionStart);
@@ -228,14 +237,14 @@ export const styleMode = {
         });
         ed.decls = ed.editable ? declarationEditor({ text: ed.text, ui, el, onChange: (t) => { ed.text = t; ed.update(); } }) : null;
         // Show the text in both views after a change made from outside them
-        ed.render = () => { area.value = ed.text; fitArea(); ed.decls?.setText(ed.text); };
+        ed.render = () => { code.set(formatCss(ed.text)); ed.decls?.setText(ed.text); };
         // The code button: edit the rule as text, comments and all
         const asText = ed.editable ? iconButton("code", "Edit as text", () => {
-          const text = area.hidden;
-          area.hidden = !text;
+          const text = code.el.hidden;
+          code.el.hidden = !text;
           ed.decls.el.hidden = text;
           asText.setAttribute("aria-pressed", String(text));
-          if (text) { area.value = ed.text; fitArea(); area.focus(); } else ed.decls.setText(ed.text);
+          if (text) { code.set(formatCss(ed.text)); area.focus(); } else { ed.tidy(); ed.decls.setText(ed.text); }
         }, { class: "ed-icon-btn ed-rule-mode", "aria-pressed": "false" }) : null;
         ed.vars = h("div", { class: "ed-vars" });
         ed.section = h("section", { class: "ed-rule", "data-inactive": r.active === false || null },
@@ -244,7 +253,7 @@ export const styleMode = {
             ...tags.map(([text, kind]) => h("span", { class: "ed-tag", "data-kind": kind }, text)),
             asText),
           r.context ? h("div", { class: "ed-rule-context" }, r.context, files.length > 1 ? ` · ${r.file}` : "") : files.length > 1 ? h("div", { class: "ed-rule-context" }, r.file) : null,
-          ed.decls?.el, area, ed.vars,
+          ed.decls?.el, code.el, ed.vars,
           ed.editable ? null : h("p", { class: "ed-note" }, "Couldn't find this rule in the file, so it can't be saved."));
         refreshVars(ed);
         // Claude's new body for this rule: made live, each change marked to accept or reject
@@ -621,6 +630,7 @@ export const styleMode = {
           const staged = new Map();   // rule -> body after this popup's rule edits
           for (const e of editors) {
             if (!e.dirty || !e.editable) continue;
+            e.tidy();
             const body = dropEmpty(e.text);
             if (body === e.source) continue;
             changes.push(ruleChange(e.r, e.source, body));

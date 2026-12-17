@@ -44,7 +44,9 @@ test("writes a body with the rule's indent", () => {
   const out = setRule(SRC, { selector: ".btn", occurrence: 1, body: "padding: 1px;\nmargin: 0;" });
   assert.match(out, /@media \(max-width: 600px\) \{\n  \.btn \{\n    padding: 1px;\n    margin: 0;\n  \}\n\}/);
   const out2 = setRule(SRC, { selector: ".btn,.link", body: "color: blue;" });
-  assert.match(out2, /\.link \{\n  color: blue;\n\}/);
+  assert.match(out2, /\.link \{ color: blue; \}/);   // it was on one line
+  const out3 = setRule(SRC, { selector: ".btn,.link", body: "color: blue;\nmargin: 0;" });
+  assert.match(out3, /\.link \{\n  color: blue;\n  margin: 0;\n\}/);
 });
 
 test("adds a new rule at the end, and removes it again", () => {

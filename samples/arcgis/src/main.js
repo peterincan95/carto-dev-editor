@@ -125,13 +125,12 @@ const parcelsLayer = new FeatureLayer({
 });
 
 // Elevation: a raster grid, painted into a canvas and placed on the map
-// A new picture of it takes a new element: ArcGIS doesn't redraw an element whose image changes
 const elevationGrid = makeElevation(CONFIG.center);
-const elevationElement = () => new ImageElement({
-  image: paintElevation(elevationGrid),
+const elevationCanvas = paintElevation(elevationGrid);
+const elevationImage = new ImageElement({
+  image: elevationCanvas,
   georeference: new ExtentAndRotationGeoreference({ extent: { ...elevationGrid.extent, spatialReference: { wkid: 4326 } } }),
 });
-let elevationImage = elevationElement();
 const elevationLayer = new MediaLayer({ title: "Elevation", source: [elevationImage], opacity: CONFIG.elevation.opacity });
 
 const pointsLayer = new FeatureLayer({
@@ -157,17 +156,28 @@ for (const [id, layer] of [["zones", zonesLayer], ["districts", districtsLayer],
   box.addEventListener("change", () => { layer.visible = box.checked; });
 }
 
+// What each layer is drawn from, so a change to one layer doesn't redraw the rest
+function looks() {
+  const { opacity: _, ...ramp } = CONFIG.elevation;
+  return [
+    [pointsLayer, pointRenderer()], [zonesLayer, zoneRenderer()], [districtsLayer, districtRenderer()],
+    [parcelsLayer, parcelRenderer()], [elevationLayer, ramp],
+  ];
+}
+const drawn = new Map(looks().map(([layer, look]) => [layer, JSON.stringify(look)]));
+
 // Redraw after CONFIG changes
 export function refreshSymbology() {
-  pointsLayer.renderer = pointRenderer();
-  zonesLayer.renderer = zoneRenderer();
-  districtsLayer.renderer = districtRenderer();
-  parcelsLayer.renderer = parcelRenderer();
-  // Swap in a new element: the new one first, so the map never shows a gap
-  const next = elevationElement();
-  elevationLayer.source.elements.add(next);
-  elevationLayer.source.elements.remove(elevationImage);
-  elevationImage = next;
+  for (const [layer, look] of looks()) {
+    const now = JSON.stringify(look);
+    if (drawn.get(layer) === now) continue;
+    drawn.set(layer, now);
+    if (layer !== elevationLayer) { layer.renderer = look; continue; }
+    // Repaint the raster in place: a new element would leave a gap until ArcGIS has loaded it.
+    // ArcGIS keeps an element's first picture, but takes it again, in the same frame, when animationOptions is set
+    paintElevation(elevationGrid, elevationCanvas);
+    elevationImage.animationOptions = { playing: false };
+  }
   elevationLayer.opacity = CONFIG.elevation.opacity;
   renderLegend();
 }

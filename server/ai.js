@@ -24,6 +24,7 @@ import { COLORMAPS } from "../src/shared/colormaps.js";
 import { RAMP_SCALES } from "../src/shared/ramp.js";
 import { SHAPES } from "../src/shared/symbol.js";
 import { checkBreaks } from "../src/breaks.js";
+import { sameData } from "../src/copy-template.js";
 
 // Every Ask Claude request: an instruction outside what the editor may change
 // gets no edits at all (not even the parts it could do), and outOfScope says
@@ -477,7 +478,8 @@ export function createAi({ claude, css = [], root, icons = null }) {
           const got = byId.get(it.id);
           return {
             id: it.id,
-            text: typeof got?.text === "string" ? got.text : it.text,
+            // The data in it ({name}) has to come back as it was
+            text: typeof got?.text === "string" && sameData(got.text, it.text) ? got.text : it.text,
             notes: (got?.notes ?? []).filter((n) => n.quote && n.issue),
           };
         }),

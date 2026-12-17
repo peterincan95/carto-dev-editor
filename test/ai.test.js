@@ -43,6 +43,12 @@ test("ai-proofread: every string back, unchanged when Claude skips it", async ()
   assert.deepEqual(out.items.map((i) => [i.id, i.text, i.notes.length]), [["s0", "Receive", 1], ["s1", "Fine.", 0]]);
 });
 
+test("ai-proofread: a correction that changes the data in a string is dropped", async () => {
+  const ai = createAi({ claude: fake({ items: [{ id: "a", text: "Under {maximum}%", notes: [] }, { id: "b", text: "{n} results", notes: [] }] }), css: [], root: "/p" });
+  const out = await ai["ai-proofread"]({ items: [{ id: "a", text: "Undr {max}%" }, { id: "b", text: "{n} resluts" }] });
+  assert.deepEqual(out.items.map((i) => i.text), ["Undr {max}%", "{n} results"]);
+});
+
 test("style prompt: rules listed with their role and body", () => {
   const p = stylePrompt({ instruction: "x", rules: [{ id: "v1", selector: ":root", file: "a.css", role: "defines custom properties", body: "--ink: #111;" }], files: ["a.css"] });
   assert.match(p, /id: v1\nselector: :root\nfile: a\.css\nrole: defines custom properties\nbody:\n--ink: #111;/);
