@@ -56,6 +56,11 @@ Decide this first for every value a feature adds, and err towards Symbology:
 - Give it an object in CONFIG; discrete classes are an array of objects with
   an `id` (`classes: [{ id: "base", color: "#ee5253" }]`), labels from
   STRINGS by id.
+- Make the layer one thing to show and hide: an ArcGIS `layer`, or
+  `visible: { get, set }` on its entry (a group in three.js). The layer list's
+  eye and solo buttons use it. For its classes: an ArcGIS `nodeFor` that finds
+  a class from the renderer's field alone, or `setVisible(obj, on)` on the
+  deepest `children` level.
 - Add a `symbology` layer entry: `id`, `label` (from STRINGS), `geometry`,
   `node`, `props` with types and ranges, `own` at each level, `children` for
   each level down. ArcGIS: `layer` and `nodeFor(attrs)` for hit-testing.

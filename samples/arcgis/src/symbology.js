@@ -240,7 +240,7 @@ export function editorLayers(pointsLayer, zonesLayer, parcelsLayer, elevationLay
     label: STRINGS.legend.pointsHeading,
     node: CONFIG.points,
     layer: pointsLayer,
-    nodeFor: (a) => CONFIG.points.groups.find((g) => g.id === a.group)?.classes.find((c) => c.id === a.cls),
+    nodeFor: (a) => CONFIG.points.groups.flatMap((g) => g.classes).find((c) => c.id === a.cls),
     props: {
       symbol: { type: "symbol", replaces: ["outlineColor", "outlineWidth"] },
       color: { type: "color" },

@@ -21,6 +21,8 @@
 //       id, label,
 //       geometry: "point",            point, line or polygon: the shape of its swatches (ArcGIS layers: read from the layer)
 //       node: CONFIG.tracks,          the layer's config object
+//       visible: { get, set },        shows and hides the layer, for the list's eye and solo buttons
+//                                     (not needed with an ArcGIS layer: its own visible is used)
 //       props: {                      every property, at any level: name -> field definition
 //         width:   { type: "number", min: 0, max: 8, step: 0.5, unit: "px" },
 //         opacity: { type: "opacity" },
@@ -33,6 +35,10 @@
 //         label: (obj) => ...,        a child's name (default: its id)
 //         own: ["color"],             the properties a child can set
 //         children: { ... },          and so on, as deep as needed
+//         setVisible(obj, on),        on the deepest level: shows and hides one class, for the buttons on
+//                                     groups and classes (not needed with an ArcGIS layer whose renderer
+//                                     classes are one field's values or breaks: they're filtered, matched
+//                                     to config with nodeFor({ [field]: value }))
 //       },
 //     }],
 //   });
@@ -86,7 +92,7 @@
 import { h, icon, iconButton } from "../ui.js";
 import { createConfigAccess, control, humanize, pathText } from "../config.js";
 import { effective, deriveOf, OPS } from "../shared/resolve.js";
-import { arcgisPick, readLayer, setLive, getLive, mapLayers } from "../arcgis.js";
+import { arcgisPick, readLayer, setLive, getLive, mapLayers, classWheres, hideWhere } from "../arcgis.js";
 import { rampSteps, rampCss, RAMP_SCALES, CURVE_LINEAR } from "../shared/ramp.js";
 import { curveEditor } from "../curve-editor.js";
 import { reverseKeyOf, rampEdits, rampValueOf } from "../ramp-picker.js";
@@ -94,6 +100,7 @@ import { toSVG, SHAPES } from "../shared/symbol.js";
 import { createSymbologyAsk } from "../symbology-ai.js";
 import { breakKeys, readBreaks, breaksEdits, breaksControl } from "../breaks.js";
 import { openSymbolEditor } from "../symbol-editor.js";
+import { createVisibility, switchOf } from "../visibility.js";
 
 const DERIVE_DEFAULT = { lighten: 0.25, scale: 1.25, offset: 1 };
 const DERIVE_RANGE = {
@@ -348,31 +355,133 @@ export const symbologyMode = {
       render();
     }
 
+    // ---- showing, hiding and soloing (src/visibility.js): only on the map, never staged
+    const visibility = createVisibility();
+    const off = new Set();      // keys of the groups and classes switched off (layers know their own)
+    const told = new Map();     // class key -> what the app's setVisible was last told
+    let rows = [];              // the list's rows with buttons: { key, sync(items) }
+    const nodeKey = (n) => `${n.file}|${pathText(n.path)}`;
+    const liveNodeKey = (n) => `live|${n.layer.id}|${liveKey(n)}`;
+    const leavesOf = (n) => (n.children.length ? n.children.flatMap(leavesOf) : [n]);
+
+    // How a layer's classes are hidden, or null: { leaves, apply(hidden leaves) }
+    function classHider(root) {
+      if (!root.children.length) return null;
+      const leaves = leavesOf(root);
+      const { layer } = root;
+      if (!root.live && leaves.every((n) => n.desc.setVisible)) {
+        return {
+          leaves,
+          apply(hidden) {
+            for (const n of leaves) {
+              const on = !hidden.includes(n), key = nodeKey(n);
+              if ((told.get(key) ?? true) === on) continue;
+              told.set(key, on);
+              n.desc.setVisible(n.obj, on);
+            }
+          },
+        };
+      }
+      const arc = root.live ? layer : layer.layer;
+      if (!arc || !spec().view || (!root.live && !layer.nodeFor)) return null;
+      const wheres = new Map();   // leaf -> its filters
+      for (const k of classWheres(arc.renderer)) {
+        const obj = root.live ? null : layer.nodeFor(k.sample);
+        const leaf = leaves.find((n) => (root.live ? n.symbolPath?.join(".") === k.path : n.obj === obj));
+        if (leaf) wheres.set(leaf, [...(wheres.get(leaf) ?? []), k.where]);
+      }
+      if (leaves.some((n) => !wheres.has(n))) return null;
+      return { leaves, apply: (hidden) => hideWhere(spec().view, arc, hidden.flatMap((n) => wheres.get(n))).catch((err) => console.warn("[dev-editor] couldn't filter the layer", err)) };
+    }
+    // Everything that can be switched, and the layers' hiders
+    function switchable() {
+      const items = [], hiders = [];
+      const add = (root, sw, keyOf) => {
+        if (sw) items.push({ key: keyOf(root), get: sw.get, set: sw.set });
+        const hider = classHider(root);
+        if (!hider) return;
+        hiders.push({ ...hider, root, keyOf });
+        const walk = (n) => {
+          for (const c of n.children) {
+            const key = keyOf(c);
+            items.push({ key, parent: n === root && !sw ? null : keyOf(n), get: () => !off.has(key), set: (v) => { if (v) off.delete(key); else off.add(key); } });
+            walk(c);
+          }
+        };
+        walk(root);
+      };
+      for (const n of tree()) add(n, switchOf(n.layer), nodeKey);
+      for (const n of liveLayers()) add(n, switchOf(n), liveNodeKey);
+      return { items, hiders };
+    }
+    // Put the groups' and classes' switches on the map (a layer's is set directly)
+    function applyHidden(hiders) {
+      for (const { leaves, apply, root, keyOf } of hiders) {
+        apply(leaves.filter((n) => {
+          for (let p = n; p && p !== root; p = p.parent) if (off.has(keyOf(p))) return true;
+          return false;
+        }));
+      }
+    }
+    // A row's eye and solo buttons, with the row's arrow after them
+    function withSwitches(line, key, label, open) {
+      const act = (fn) => () => {
+        const { items, hiders } = switchable();
+        fn(items, key);
+        applyHidden(hiders);
+        syncSwitches(items);
+      };
+      const eye = iconButton("eye", "", act(visibility.toggle));
+      const solo = iconButton("solo", `Solo ${label}`, act(visibility.solo));
+      line.lastChild.lastChild.remove();
+      line.append(h("div", { class: "ed-switches" }, eye, solo),
+        h("button", { type: "button", class: "ed-tree-go", tabindex: "-1", "aria-hidden": "true", onclick: open }, icon("next", 14)));
+      rows.push({
+        key,
+        sync(items) {
+          const on = visibility.shown(items, key);
+          eye.replaceChildren(icon(on ? "eye" : "eyeOff", 16));
+          eye.title = `${on ? "Hide" : "Show"} ${label}`;
+          eye.setAttribute("aria-label", eye.title);
+          solo.setAttribute("aria-pressed", String(visibility.isSolo(key)));
+          line.toggleAttribute("data-off", !on);
+        },
+      });
+      return line;
+    }
+    const syncSwitches = (items = switchable().items) => rows.forEach((r) => r.sync(items));
+    // The app's own layer switches change them too
+    const onPageClick = () => setTimeout(() => { if (rows.length) syncSwitches(); });
+
     // ---- views
     function treeView() {
+      rows = [];
+      const { items } = switchable();
+      const keys = new Set(items.map((i) => i.key));
+      const switched = (line, key, label, open) => (keys.has(key) ? withSwitches(line, key, label, open) : line);
       const row = (node, depth) => {
         const sw = swatchOf(node);
         const n = ownCount(node);
         const geom = geometryOf(node.layer);
-        const key = `${node.file}|${pathText(node.path)}`;
+        const key = nodeKey(node);
         return [
-          treeLine(key, depth, node.children.length > 0, h("button", { type: "button", class: "ed-tree-row", onclick: () => show(node) },
+          switched(treeLine(key, depth, node.children.length > 0, h("button", { type: "button", class: "ed-tree-row", onclick: () => show(node) },
             symbolEl(node) ?? (sw ? swatchEl(sw, geom) : blankGeom(geom, depth)),
             h("span", { class: "ed-tree-label" }, node.label),
             n ? h("span", { class: "ed-tag", title: "Properties this level sets or derives itself" }, `own ${n}`) : null,
-            icon("next", 14))),
+            icon("next", 14))), key, node.label, () => show(node)),
           ...(folded.has(key) ? [] : node.children.flatMap((c) => row(c, depth + 1))),
         ];
       };
       const live = liveLayers();
       const liveRow = (n, depth) => {
-        const key = `live|${n.layer.id}|${liveKey(n)}`;
+        const key = liveNodeKey(n);
         const geom = geometryOf(n.layer);
         return [
-          treeLine(key, depth, n.children.length > 0, h("button", { type: "button", class: "ed-tree-row", onclick: () => showLive(n) },
+          switched(treeLine(key, depth, n.children.length > 0, h("button", { type: "button", class: "ed-tree-row", onclick: () => showLive(n) },
             n.swatch ? swatchEl(n.swatch, geom) : blankGeom(geom, depth),
             h("span", { class: "ed-tree-label" }, n.label),
-            icon("next", 14))),
+            icon("next", 14))), key, n.label, () => showLive(n)),
           ...(folded.has(key) ? [] : n.children.flatMap((c) => liveRow(c, depth + 1))),
         ];
       };
@@ -676,6 +785,7 @@ export const symbologyMode = {
       if (!node) {
         const count = (spec().layers ?? []).length;
         popup.update({ title: "Layers", subtitle: `${count} registered layer${count === 1 ? "" : "s"}`, body: treeView(), actions: [], keepScroll });
+        syncSwitches();
       } else {
         popup.update({
           title: node.label,
@@ -756,12 +866,14 @@ export const symbologyMode = {
         addEventListener("pointerdown", onDown, true);
         addEventListener("click", onClick, true);
         addEventListener("pointermove", onMove, true);
+        addEventListener("click", onPageClick);
         show(null);
       },
       stop() {
         removeEventListener("pointerdown", onDown, true);
         removeEventListener("click", onClick, true);
         removeEventListener("pointermove", onMove, true);
+        removeEventListener("click", onPageClick);
         cancelAnimationFrame(hoverFrame);
         hoverSeq++;
         ui.highlight.hide();
@@ -771,7 +883,11 @@ export const symbologyMode = {
         closeMenu();
         asker.close();
       },
-      refresh: () => { render(); refreshSymbolWindow(); },
+      refresh: () => {
+        render();
+        refreshSymbolWindow();
+        if (off.size) applyHidden(switchable().hiders);   // class breaks may have moved
+      },
     };
   },
 };

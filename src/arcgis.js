@@ -161,3 +161,58 @@ export function mapLayers(view) {
   walk(view?.map?.layers);
   return out;
 }
+
+/**
+ * A renderer's classes as filters: [{ path (the class's symbol in the
+ * renderer), sample (attributes drawn as that class), where }]. Empty when a
+ * field alone doesn't decide the class.
+ */
+export function classWheres(renderer) {
+  const f = renderer?.field;
+  if (!f || typeof f !== "string" || renderer.valueExpression || renderer.field2 || renderer.normalizationType) return [];
+  const sql = (v) => (typeof v === "number" ? String(v) : `'${String(v).replaceAll("'", "''")}'`);
+  if (renderer.type === "class-breaks") {
+    const infos = renderer.classBreakInfos ?? [];
+    return infos.map((b, i) => ({
+      path: `classBreakInfos.${i}.symbol`,
+      sample: { [f]: (b.minValue + b.maxValue) / 2 },
+      where: `${f} IS NOT NULL AND ${f} >= ${b.minValue} AND ${f} ${i === infos.length - 1 ? "<=" : "<"} ${b.maxValue}`,
+    }));
+  }
+  if (renderer.type !== "unique-value") return [];
+  const groups = renderer.uniqueValueGroups ?? [];
+  const classes = groups.length
+    ? groups.flatMap((g, gi) => (g.classes ?? []).map((c, ci) => ({ path: `uniqueValueGroups.${gi}.classes.${ci}.symbol`, values: (c.values ?? []).map((v) => v.value) })))
+    : (renderer.uniqueValueInfos ?? []).map((info, i) => ({ path: `uniqueValueInfos.${i}.symbol`, values: [info.value] }));
+  const named = classes.filter((k) => k.values.length);
+  const out = named.map((k) => ({ path: k.path, sample: { [f]: k.values[0] }, where: `${f} IS NOT NULL AND ${f} IN (${k.values.map(sql).join(", ")})` }));
+  if (renderer.defaultSymbol && named.length) {
+    out.push({ path: "defaultSymbol", sample: {}, where: `${f} IS NULL OR ${f} NOT IN (${named.flatMap((k) => k.values).map(sql).join(", ")})` });
+  }
+  return out;
+}
+
+// Classes hidden on the map, with the layer view's filter: layer -> { base (the app's own filter), where }
+const filtered = new WeakMap();
+
+/** Hide the features these filters match (none: show them all), on top of any filter the app has set */
+export async function hideWhere(view, layer, wheres) {
+  const where = wheres.map((w) => `NOT (${w})`).join(" AND ");
+  let state = filtered.get(layer);
+  if (!state && !where) return;
+  if (!state) filtered.set(layer, (state = { where: "" }));
+  if (state.where === where) return;
+  state.where = where;
+  const layerView = await view.whenLayerView(layer);
+  if (state.where !== where) return;   // changed again while waiting
+  if (!("base" in state)) state.base = layerView.filter ?? null;
+  const { base } = state;
+  if (!where) {
+    layerView.filter = base;
+    filtered.delete(layer);
+  } else if (base) {
+    const both = base.clone();
+    both.where = base.where ? `(${base.where}) AND ${where}` : where;
+    layerView.filter = both;
+  } else layerView.filter = { where };
+}

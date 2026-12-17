@@ -53,10 +53,14 @@ const baseHeights = Float32Array.from({ length: terrainGeo.attributes.position.c
   const p = terrainGeo.attributes.position;
   return heightAt(p.getX(i), p.getZ(i));
 });
+// A group per layer, so each can be shown and hidden whole
+const layerGroups = Object.fromEntries(["terrain", "zones", "tracks", "readings", "sites"].map((id) => [id, new THREE.Group()]));
+scene.add(...Object.values(layerGroups));
+
 // The terrain is an elevation raster: each vertex's height sets where it sits
 // on the colour ramp (its u), and the ramp is a 1-pixel-high texture
 const terrain = new THREE.Mesh(terrainGeo, new THREE.MeshStandardMaterial({ roughness: 0.95 }));
-scene.add(terrain);
+layerGroups.terrain.add(terrain);
 
 function applyTerrainRamp() {
   const t = CONFIG.terrain;
@@ -117,8 +121,10 @@ const trackStrokes = (st) => (st.symbol?.layers?.length
 // Stacked fat lines: one object per stroke, sharing the class's geometry
 const lineResolution = new THREE.Vector2(1, 1);
 const DASH_UNITS = 0.12;   // world units per px of a dash pattern
-function lineStack(cls, order) {
-  return { cls, order, objs: [], geometry: new LineSegmentsGeometry(), total: 0 };
+function lineStack(cls, order, layerGroup) {
+  const group = new THREE.Group();   // the class's own, so it can be hidden
+  layerGroup.add(group);
+  return { cls, order, group, objs: [], geometry: new LineSegmentsGeometry(), total: 0 };
 }
 function setStackGeometry(stack, segs) {
   stack.geometry.dispose();
@@ -133,12 +139,12 @@ function setStackStrokes(stack, strokes, pr) {
   while (stack.objs.length < strokes.length) {
     const o = new LineSegments2(stack.geometry, new LineMaterial({ transparent: true, depthWrite: false }));
     o.material.resolution.copy(lineResolution);
-    scene.add(o);
+    stack.group.add(o);
     stack.objs.push(o);
   }
   while (stack.objs.length > strokes.length) {
     const o = stack.objs.pop();
-    scene.remove(o);
+    stack.group.remove(o);
     o.material.dispose();
   }
   strokes.forEach((l, i) => {
@@ -159,7 +165,7 @@ function setStackStrokes(stack, strokes, pr) {
 }
 
 const trackData = makeTracks(trackClasses().map(({ c }) => c.id));
-const trackStacks = trackClasses().map(({ c }) => lineStack(c.id, 0));
+const trackStacks = trackClasses().map(({ c }) => lineStack(c.id, 0, layerGroups.tracks));
 
 function buildTracks() {
   for (const stack of trackStacks) {
@@ -258,7 +264,7 @@ const siteObjects = CONFIG.sites.classes.map((c) => {
   const obj = new THREE.Points(new THREE.BufferGeometry(), material);
   obj.userData.cls = c.id;
   obj.renderOrder = 2;
-  scene.add(obj);
+  layerGroups.sites.add(obj);
   return obj;
 });
 
@@ -287,7 +293,7 @@ const readings = new THREE.Points(new THREE.BufferGeometry(), new THREE.ShaderMa
   depthWrite: false,
 }));
 readings.renderOrder = 1;
-scene.add(readings);
+layerGroups.readings.add(readings);
 
 function buildReadings() {
   readings.geometry.setAttribute("position", new THREE.Float32BufferAttribute(readingData.flatMap((r) => [r.x, ground(r.x, r.z, 0.6), r.z]), 3));
@@ -323,8 +329,8 @@ const zoneFill = new THREE.Mesh(zoneGeo, new THREE.MeshBasicMaterial({
   map: zoneTexture, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2,
 }));
 zoneFill.renderOrder = 0.5;
-scene.add(zoneFill);
-const zoneStacks = CONFIG.zones.classes.map((c) => lineStack(c.id, 0.6));
+layerGroups.zones.add(zoneFill);
+const zoneStacks = CONFIG.zones.classes.map((c) => lineStack(c.id, 0.6, layerGroups.zones));
 const HATCH_SCALE = 2;   // texture px per symbol px, for hatches
 // Point in polygon (x, z), for picking
 const inRing = (ring, x, z) => {
@@ -364,6 +370,7 @@ function applyZones() {
   const W = zoneCanvas.width, toPx = (v) => ((v + 45) / 90) * W;
   ctx.clearRect(0, 0, W, W);
   for (const z of zoneData) {
+    if (!zoneStacks.find((s) => s.cls === z.cls).group.visible) continue;
     const st = zoneStyle(CONFIG.zones.classes.find((c) => c.id === z.cls));
     const path = new Path2D();
     z.ring.forEach(([x, zz], k) => (k ? path.lineTo(toPx(x), toPx(zz)) : path.moveTo(toPx(x), toPx(zz))));
@@ -515,7 +522,8 @@ const toScreen = (x, y, z) => {
 function pick(event) {
   const px = event.clientX, py = event.clientY;
   // Sites first: they're drawn on top
-  for (const c of CONFIG.sites.classes) {
+  for (const c of layerGroups.sites.visible ? CONFIG.sites.classes : []) {
+    if (!siteObjects.find((o) => o.userData.cls === c.id).visible) continue;
     const size = c.size ?? CONFIG.sites.size;
     for (const s of siteData.filter((d) => d.cls === c.id)) {
       const [sx, sy, sz] = toScreen(s[0], ground(s[0], s[1], 1), s[1]);
@@ -523,7 +531,8 @@ function pick(event) {
     }
   }
   let best = null;
-  for (const stack of trackStacks) {
+  for (const stack of layerGroups.tracks.visible ? trackStacks : []) {
+    if (!stack.group.visible) continue;
     const { chain, c } = trackClasses().find(({ c: k }) => k.id === stack.cls);
     const reach = Math.max(...trackStrokes(trackStyle(chain)).map((l) => l.width)) / 2 + 4;
     const geo = stack.geometry;
@@ -541,7 +550,7 @@ function pick(event) {
   if (best) return { layer: "tracks", node: best.node };
   // Readings, then the terrain under the pointer
   const reach = CONFIG.readings.size / 2 + 3;
-  for (const r of readingData) {
+  for (const r of layerGroups.readings.visible ? readingData : []) {
     const [sx, sy, sz] = toScreen(r.x, ground(r.x, r.z, 0.6), r.z);
     if (sz < 1 && Math.hypot(sx - px, sy - py) <= reach) return { layer: "readings", node: CONFIG.readings };
   }
@@ -549,9 +558,9 @@ function pick(event) {
   raycaster.setFromCamera(new THREE.Vector2(((px - rect.left) / rect.width) * 2 - 1, -((py - rect.top) / rect.height) * 2 + 1), camera);
   const hit = raycaster.intersectObject(terrain)[0];
   if (!hit) return null;
-  const zone = zoneData.find((z) => inRing(z.ring, hit.point.x, hit.point.z));
+  const zone = layerGroups.zones.visible && zoneData.find((z) => zoneStacks.find((s) => s.cls === z.cls).group.visible && inRing(z.ring, hit.point.x, hit.point.z));
   if (zone) return { layer: "zones", node: CONFIG.zones.classes.find((c) => c.id === zone.cls) };
-  return { layer: "terrain", node: CONFIG.terrain };
+  return layerGroups.terrain.visible ? { layer: "terrain", node: CONFIG.terrain } : null;
 }
 const raycaster = new THREE.Raycaster();
 
@@ -563,6 +572,13 @@ const pointProps = {
   outlineWidth: { type: "number", min: 0, max: 6, step: 0.25, unit: "px" },
   outlineOpacity: { type: "opacity" },
 };
+
+// How the editor shows and hides a layer
+const shownBy = (id) => ({ get: () => layerGroups[id].visible, set: (v) => { layerGroups[id].visible = v; } });
+// ... and one class of it
+const showTrack = (c, on) => { trackStacks.find((s) => s.cls === c.id).group.visible = on; };
+const showSite = (c, on) => { siteObjects.find((o) => o.userData.cls === c.id).visible = on; };
+const showZone = (c, on) => { zoneStacks.find((s) => s.cls === c.id).group.visible = on; applyZones(); };
 
 // A continuous ramp's fields in the editor
 const rampProps = (min, max, step) => ({
@@ -616,6 +632,7 @@ if (import.meta.env.DEV) {
       layers: [
         {
           id: "tracks",
+          visible: shownBy("tracks"),
           geometry: "line",
           label: STRINGS.legend.tracks,
           node: CONFIG.tracks,
@@ -634,12 +651,14 @@ if (import.meta.env.DEV) {
             children: {
               key: "classes",
               label: (c) => STRINGS.legend.classes[c.id],
+              setVisible: showTrack,
               own: ["symbol", "color", "width", "opacity"],
             },
           },
         },
         {
           id: "sites",
+          visible: shownBy("sites"),
           geometry: "point",
           label: STRINGS.legend.sites,
           node: CONFIG.sites,
@@ -648,11 +667,13 @@ if (import.meta.env.DEV) {
           children: {
             key: "classes",
             label: (c) => STRINGS.legend.classes[c.id],
+            setVisible: showSite,
             own: ["symbol", "color", "size", "fillOpacity", "outlineColor", "outlineWidth", "outlineOpacity"],
           },
         },
         {
           id: "zones",
+          visible: shownBy("zones"),
           geometry: "polygon",
           label: STRINGS.legend.zones,
           node: CONFIG.zones,
@@ -668,11 +689,13 @@ if (import.meta.env.DEV) {
           children: {
             key: "classes",
             label: (c) => STRINGS.legend.classes[c.id],
+            setVisible: showZone,
             own: ["symbol", "color", "fillOpacity", "outlineColor", "outlineWidth", "outlineOpacity"],
           },
         },
         {
           id: "readings",
+          visible: shownBy("readings"),
           geometry: "point",
           label: STRINGS.legend.readings,
           node: CONFIG.readings,
@@ -686,6 +709,7 @@ if (import.meta.env.DEV) {
         },
         {
           id: "terrain",
+          visible: shownBy("terrain"),
           label: STRINGS.legend.terrain,
           node: CONFIG.terrain,
           props: {

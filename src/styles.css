@@ -875,6 +875,14 @@ button.ed-fold[aria-expanded="true"] .ed-icon { transform: rotate(90deg); }
 .ed-geom { width: 16px; height: 16px; flex: none; }
 .ed-geom-blank { color: var(--ed-muted); }
 
+/* The layer list's eye and solo buttons */
+.ed-switches { display: flex; flex: none; align-items: center; }
+.ed-switches .ed-icon-btn { width: 24px; height: 24px; color: var(--ed-muted); }
+.ed-switches .ed-icon-btn:hover { color: var(--ed-text); }
+.ed-switches .ed-icon-btn[aria-pressed="true"] { background: var(--ed-pressed); color: var(--ed-on-strong); }
+.ed-tree-go { flex: none; display: grid; place-items: center; padding: 0 8px 0 6px; border: 0; background: transparent; color: var(--ed-muted); cursor: pointer; }
+.ed-tree-line[data-off] > .ed-tree-row { opacity: 0.45; }
+
 /* Symbology: layered symbols */
 .ed-sympreview { display: inline-flex; flex: none; align-items: center; justify-content: center; }
 .ed-sympreview svg { width: 100%; height: 100%; overflow: visible; }

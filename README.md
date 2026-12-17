@@ -119,6 +119,9 @@ Drag the toolbar by its grip; it remembers where you put it. Drag a panel by its
 ### Symbology mode
 
 - Opens the layer tree: every layer and its levels (layer → group → class, as deep as the config goes), with an **own** count where a level sets its own values. Swatches are drawn for what the layer draws (a dot, a line or a filled shape), or as the level's symbol when it has one. The arrow by a level folds its children away (remembered). Click a feature on the map to jump to its class (the app's `pick`). The map still pans and zooms.
+- **Show, hide and solo.** In the list, the eye on each layer, group and class shows or hides it on the map, and the solo button beside it shows it alone (solo another to switch to it; click again to bring back what showed before). Showing something inside a hidden group or layer opens that up for it alone. They only change what you see now: nothing is staged or saved, and a reload starts over.
+  - *ArcGIS layers* have them with nothing to write. Classes are hidden with the layer view's `filter`, read from the renderer (one field's unique values or class breaks) and matched to config with `nodeFor({ [field]: value })`, so `nodeFor` should find a class from that field alone.
+  - *Other maps:* give the layer entry `visible: { get, set }`, and its deepest `children` level `setVisible(obj, on)`, called with a class's config object. A group's button works through its classes.
 - A level's property can **inherit** the level above's value, **derive** it (a lighter or darker colour, a scaled size), or set its **own**. Editing a level changes everything below it that inherits or derives.
 - Each finished change (slider released, colour picked) applies live and is one undo step. Saving writes into the config file, adding or removing keys as needed.
 
@@ -244,6 +247,7 @@ src/track.js         records which config values the page reads (loaded before t
 src/shared/resolve.js   the symbol hierarchy resolver: apps copy this file
 src/shared/rich.js   rich copy: sanitize and render a string's HTML; apps copy this file
 src/rich-editor.js   the rich text field Copy mode uses, for strings and whole lists
+src/visibility.js    showing, hiding and soloing layers, groups and classes from the layer list
 src/copy-template.js copy with data in it ({name}): finding it on the page, changing the words around the data
 src/data-field.js    the locked data chips in Copy mode's text fields
 src/copy-list.js     arrays of copy shown as a list on the page: finding them, showing edits

@@ -7,6 +7,7 @@ import MediaLayer from "@arcgis/core/layers/MediaLayer.js";
 import ImageElement from "@arcgis/core/layers/support/ImageElement.js";
 import ExtentAndRotationGeoreference from "@arcgis/core/layers/support/ExtentAndRotationGeoreference.js";
 import Graphic from "@arcgis/core/Graphic.js";
+import * as reactiveUtils from "@arcgis/core/core/reactiveUtils.js";
 import { STRINGS } from "./strings.js";
 import { setRich } from "./rich.js";
 import { CONFIG } from "./config.js";
@@ -154,6 +155,7 @@ for (const [id, layer] of [["zones", zonesLayer], ["districts", districtsLayer],
   const box = document.getElementById(id);
   layer.visible = box.checked;
   box.addEventListener("change", () => { layer.visible = box.checked; });
+  reactiveUtils.watch(() => layer.visible, (v) => { box.checked = v; });   // switched elsewhere (the dev editor)
 }
 
 // What each layer is drawn from, so a change to one layer doesn't redraw the rest
