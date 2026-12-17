@@ -191,13 +191,14 @@ export const symbologyMode = {
     const symbolProp = (layer) => Object.keys(layer.props ?? {}).find((p) => layer.props[p]?.type === "symbol");
     const iconsObj = () => ui.options.icons?.module?.ICONS ?? null;
     const symbolOf = (node) => { const sp = symbolProp(node.layer); return sp ? value(node, sp) : undefined; };
-    const symbolEl = (node, box = 16) => {
-      const sym = symbolOf(node);
+    const symbolEl = (node, box = 16, sym = symbolOf(node)) => {
       if (!sym?.layers?.length) return null;
       const span = h("span", { class: "ed-sympreview", style: `width:${box}px;height:${box}px` });
       span.innerHTML = toSVG(sym, { color: (node.layer.props.color ? value(node, "color") : undefined) ?? "#8a8f98", icons: iconsObj() ?? {}, geometry: geometryOf(node.layer), box });
       return span;
     };
+    // The symbol a level draws: its own or inherited, else its simple look (size, outline...) as layers
+    const drawnSymbol = (node) => { const sym = symbolOf(node); return sym?.layers?.length ? sym : presets(node)[0].symbol; };
     let symWin = null;   // { key, win }
     // Ask Claude (the sparkle on a level)
     const asker = createSymbologyAsk({
@@ -222,8 +223,9 @@ export const symbologyMode = {
       return {
         title: node.label,
         geometry: geometryOf(node.layer),
-        get: () => value(node, sp),
+        get: () => drawnSymbol(node),
         own: () => node.obj[sp] !== undefined,
+        stored: () => node.obj[sp],
         parent: () => (node.parent ? value(node.parent, sp) : undefined),
         inheritedFrom: node.parent && (from || node.parent.desc.own?.includes(sp) || inheritable(node, sp)) ? (from ?? node.parent).label : null,
         classColor: () => (node.layer.props.color ? value(node, "color") : undefined),
@@ -244,18 +246,20 @@ export const symbologyMode = {
       if (!node) { symWin.win.close(); return; }
       symWin.win.refresh(symbolCtx(node));
     }
-    // Simple symbols to start from, by geometry; the level's outline values carry over
+    // Simple symbols to start from, by geometry; the level's size, outline and
+    // opacities carry over. The first is the look it has with no symbol.
     function presets(node) {
       const geom = geometryOf(node.layer);
       const v = (p, d) => (node.layer.props[p] ? value(node, p) ?? d : d);
       const stroke = v("outlineColor", "#ffffff"), strokeWidth = v("outlineWidth", 1);
+      const part = (key, o) => (o < 1 ? { [key]: o } : {});   // an opacity, unless it's full
       if (geom === "line") {
         return [["Solid", null], ["Dashed", [6, 3]], ["Dotted", [1, 3]]].map(([label, dash]) => ({
-          label, symbol: { layers: [{ type: "stroke", color: "#888888", width: 2, ...(dash ? { dash } : {}), classColor: true }] },
+          label, symbol: { layers: [{ type: "stroke", color: "#888888", width: v("width", 2), ...(dash ? { dash } : {}), classColor: true }] },
         }));
       }
       if (geom === "polygon") {
-        const outline = { type: "stroke", color: stroke, width: strokeWidth };
+        const outline = { type: "stroke", color: stroke, width: strokeWidth, ...part("opacity", v("outlineOpacity", 1)) };
         return [
           { label: "Solid", symbol: { layers: [outline, { type: "fill", color: "#888888", opacity: v("fillOpacity", 0.5), classColor: true }] } },
           { label: "Outline", symbol: { layers: [{ type: "stroke", color: "#888888", width: Math.max(1, strokeWidth), classColor: true }] } },
@@ -264,7 +268,7 @@ export const symbologyMode = {
       }
       return Object.keys(SHAPES).map((k) => ({
         label: k.replace(/-/g, " ").replace(/^\w/, (c) => c.toUpperCase()),
-        symbol: { layers: [{ icon: `shape/${k}`, size: 12, fill: "#888888", stroke, strokeWidth, classColor: "fill" }] },
+        symbol: { layers: [{ icon: `shape/${k}`, size: v("size", 12), fill: "#888888", ...part("fillOpacity", v("fillOpacity", 1)), stroke, strokeWidth, ...part("strokeOpacity", v("outlineOpacity", 1)), classColor: "fill" }] },
       }));
     }
     let menu = null;
@@ -297,7 +301,7 @@ export const symbologyMode = {
       const sp = symbolProp(node.layer);
       if (!sp || !(node.desc.own ?? []).includes(sp)) return null;
       const box = h("button", { type: "button", class: "ed-symrow-box", title: "Simple symbols", "aria-label": "Simple symbols", "aria-haspopup": "menu" },
-        symbolEl(node, 36) ?? h("span", { class: "ed-sympreview ed-sympreview-empty", style: "width:36px;height:36px" }));
+        symbolEl(node, 36, drawnSymbol(node)));
       box.addEventListener("click", () => (menu ? closeMenu() : openPresets(node, box)));
       return h("div", { class: "ed-symrow" }, box,
         h("span", { class: "ed-field-label ed-symrow-text" }, "Symbol"),

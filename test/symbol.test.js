@@ -83,3 +83,10 @@ test("symbol: canvas helpers for WebGL", async () => {
   const lines = strokeLayers({ layers: [{ type: "stroke", color: "#fff", width: 1 }, { type: "fill", color: "#000" }, { type: "stroke", color: "#000", width: 4, classColor: true, dash: [6, 3] }] }, { color: "#f00", opacity: 0.5 });
   assert.deepEqual(lines.map((l) => [l.color, l.width, l.opacity]), [["#f00", 4, 0.5], ["#fff", 1, 0.5]]);
 });
+
+test("symbol: several layers can take the class colour", () => {
+  const sym = { layers: [{ type: "stroke", color: "#ffffff", width: 1, classColor: true }, { type: "fill", color: "#888888", classColor: true }] };
+  const [stroke, fill] = toCIM(sym, { color: "#ff0000" }).data.symbol.symbolLayers;
+  assert.deepEqual([stroke.color, fill.color], [[255, 0, 0, 255], [255, 0, 0, 255]]);
+  assert.equal(toSVG(sym, { color: "#ff0000" }).match(/#ff0000/g).length, 2);
+});

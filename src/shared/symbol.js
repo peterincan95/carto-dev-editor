@@ -18,8 +18,8 @@
 // ({ type: "fill", color, opacity, hatch: { angle, spacing, width } }).
 //
 // classColor says which part of a layer takes the class's colour: "fill",
-// "stroke" or "both" on a marker, true on a stroke or fill layer. The renderer passes
-// each class's colour, size and opacity:
+// "stroke" or "both" on a marker, true on a stroke or fill layer. Any number of
+// layers can. The renderer passes each class's colour, size and opacity:
 //
 //   symbol: toCIM(cfg.symbol, { color: "#c43c52", size: 12, opacity: 0.9, icons: ICONS })
 //

@@ -1,8 +1,8 @@
 // The symbol editor: a window beside Symbology's panel for building a level's
 // symbol from layers (src/shared/symbol.js). Layers are listed top first;
-// drag a row (or use its arrows) to reorder. One part of one layer can take
-// the class's colour ("class colour"), so each class draws the same symbol in
-// its own colour. Edits show live and each finished change is one undo step.
+// drag a row (or use its arrows) to reorder. Any layer can take the class's
+// colour ("class colour"), so each class draws the same symbol in its own
+// colour. A level with no symbol starts from the simple one it draws. Edits show live and each finished change is one undo step.
 import { h, icon, iconButton } from "./ui.js";
 import { control } from "./config.js";
 import { toSVG, iconOf, symbolGeometry } from "./shared/symbol.js";
@@ -41,8 +41,10 @@ const dashName = (d) => Object.entries(DASHES).find(([, v]) => JSON.stringify(v)
 /**
  * Open the window. ctx: {
  *   title, geometry,
- *   get() -> the level's symbol (its own or inherited), own() -> whether it's its own,
- *   inheritedFrom: label of the level it comes from (or null),
+ *   get() -> the level's symbol (its own, inherited, or its simple look as layers),
+ *   own() -> whether it's its own, stored() -> its own as it is in config,
+ *   parent() -> the symbol set above it, if any,
+ *   inheritedFrom: label of the level above it would come from (or null),
  *   classColor() -> the level's colour, for previews,
  *   live(symbol) -> show a value without staging it, commit(label, to, from) -> stage it,
  *   icons -> the project's ICONS object (or null),
@@ -53,7 +55,7 @@ export function openSymbolEditor(ui, ctx, { onClose } = {}) {
   let selected = 0;
   let picker = null;   // the icon picker window, when open
   let draft = clone(ctx.get());
-  let before = clone(ctx.own() ? ctx.get() : undefined);
+  let before = clone(ctx.stored());
 
   const body = h("div", { class: "ed-popup-body ed-symwin-body" });
   const titleEl = h("div", { class: "ed-popup-title" });
@@ -151,7 +153,7 @@ export function openSymbolEditor(ui, ctx, { onClose } = {}) {
     h("button", { type: "button", class: "ed-icon-btn", title: l.enabled === false ? "Show" : "Hide", "aria-pressed": String(l.enabled !== false),
       onclick: () => change(`symbol: ${l.enabled === false ? "show" : "hide"} layer`, (d) => { d.layers[i].enabled = d.layers[i].enabled === false ? undefined : false; }) },
     icon(l.enabled === false ? "dot" : "check", 14)),
-    iconButton("x", "Remove layer", () => change("symbol: remove layer", (d) => { d.layers.splice(i, 1); selected = Math.max(0, Math.min(selected, d.layers.length - 1)); })));
+    iconButton("x", "Remove layer", () => change("symbol: remove layer", (d) => { d.layers.splice(i, 1); selected = Math.max(0, Math.min(selected, d.layers.length - 1)); }), { disabled: layers().length === 1 }));
     // Drag to reorder
     row.addEventListener("dragstart", (e) => { e.dataTransfer.setData("text/x-symbol-layer", String(i)); e.dataTransfer.effectAllowed = "move"; });
     row.addEventListener("dragover", (e) => { if (e.dataTransfer.types.includes("text/x-symbol-layer")) { e.preventDefault(); row.dataset.drop = ""; } });
@@ -166,6 +168,8 @@ export function openSymbolEditor(ui, ctx, { onClose } = {}) {
 
   function addButtons() {
     const g = geometry();
+    // New markers are sized to the ones there
+    const biggest = Math.max(0, ...layers().filter((l) => !l.type).map((l) => l.size ?? 12)) || 12;
     const add = (label, layer) => h("button", { type: "button", class: "ed-btn", onclick: () => change(`symbol: add ${label.toLowerCase()}`, (d) => {
       // Until some part takes the class colour, the new layer does
       if (!d.layers.some((x) => x.classColor)) layer.classColor = layer.type ? true : "fill";
@@ -174,8 +178,8 @@ export function openSymbolEditor(ui, ctx, { onClose } = {}) {
       if (layer.icon === "pick") { layer.icon = "shape/circle"; requestAnimationFrame(openPicker); }
     }) }, icon("plus", 12), ` ${label}`);
     if (g === "point") {
-      return [add("Shape", { icon: "shape/circle", size: 12, fill: "#ffffff", stroke: "#333333", strokeWidth: 0 }),
-        add("Icon", { icon: "pick", size: 9, fill: "#ffffff" })];
+      return [add("Shape", { icon: "shape/circle", size: biggest, fill: "#ffffff", stroke: "#333333", strokeWidth: 0 }),
+        add("Icon", { icon: "pick", size: Math.max(1, Math.round(biggest * 1.5) / 2), fill: "#ffffff" })];
     }
     return [add("Stroke", { type: "stroke", color: "#333333", width: 1 }),
       ...(g === "polygon" ? [add("Fill", { type: "fill", color: "#888888", opacity: 0.5 }), add("Hatch", { type: "fill", color: "#333333", hatch: { angle: 45, spacing: 6, width: 1 } })] : [])];
@@ -197,8 +201,6 @@ export function openSymbolEditor(ui, ctx, { onClose } = {}) {
         h("div", { class: "ed-seg", role: "group", "aria-label": "Which part inherits the class colour" }, opts.map(([id, label]) => h("button", {
           type: "button", "aria-pressed": String(id === now),
           onclick: () => change("symbol: class colour", (d) => {
-            // Only one part of one layer takes it
-            if (id !== "none") d.layers.forEach((x) => { delete x.classColor; });
             const target = d.layers[selected];
             if (id === "none") delete target.classColor;
             else target.classColor = l.type ? true : id;
@@ -264,7 +266,7 @@ export function openSymbolEditor(ui, ctx, { onClose } = {}) {
 
   function render() {
     titleEl.textContent = `Symbol · ${ctx.title}`;
-    subtitleEl.textContent = ctx.own() ? "Custom" : ctx.inheritedFrom ? `From ${ctx.inheritedFrom}` : "None";
+    subtitleEl.textContent = ctx.own() ? "Custom" : ctx.parent()?.layers?.length ? `From ${ctx.inheritedFrom}` : "Default";
     selected = Math.min(selected, Math.max(0, layers().length - 1));
     bigPreview = preview(draft, 72, 96);
     const sel = layers()[selected];
@@ -272,7 +274,7 @@ export function openSymbolEditor(ui, ctx, { onClose } = {}) {
       h("div", { class: "ed-symhead" }, bigPreview,
         h("div", { class: "ed-symhead-text" },
           ctx.own() && ctx.inheritedFrom
-            ? h("button", { type: "button", class: "ed-btn", onclick: () => { draft = clone(ctx.parent()); ctx.commit("symbol: use the level above's", undefined, before); before = undefined; render(); } }, `Use ${ctx.inheritedFrom}'s`)
+            ? h("button", { type: "button", class: "ed-btn", onclick: () => { ctx.commit("symbol: use the level above's", undefined, before); draft = clone(ctx.get()); before = undefined; render(); } }, ctx.parent()?.layers?.length ? `Use ${ctx.inheritedFrom}'s` : "Use default")
             : null,
           ctx.own() && !ctx.inheritedFrom
             ? h("button", { type: "button", class: "ed-btn", onclick: () => { ctx.commit("symbol: remove", undefined, before); close(); } }, "Remove symbol")
@@ -291,7 +293,7 @@ export function openSymbolEditor(ui, ctx, { onClose } = {}) {
     refresh(next = ctx) {
       ctx = next;
       draft = clone(ctx.get());
-      before = clone(ctx.own() ? ctx.get() : undefined);
+      before = clone(ctx.stored());
       render();
     },
     close,

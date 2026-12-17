@@ -65,7 +65,7 @@ How to answer:
   Line and polygon layers: { "type": "stroke", "color": "#hex", "width": 1, "opacity": 1, "dash": [6, 3], "cap": "round" } and, for polygons, { "type": "fill", "color": "#hex", "opacity": 1 } or a hatch { "type": "fill", "color": "#hex", "hatch": { "angle": 45, "spacing": 6, "width": 1 } }.
   Class breaks (type breaks) set the ranges of a level's classes, as one ascending list with one more value than the level has classes (counts gives how many): class i runs from breaks[i] to breaks[i+1], so neighbouring classes always meet. Change ranges only through it.
   A custom curve (type curve) is the scale of a continuous ramp drawn by hand: [[x, y], ...], x the place in the value range (0 at the ramp's start value, 1 at its end), y the place on the colour ramp (0 to 1). Points go in ascending x, from x 0 to x 1, at most 32; the curve passes smoothly through them without overshooting. It applies only to a custom scale: setting a curve also switches the scale to custom, so don't set the scale too.
-  classColor marks the one part that takes each class's colour ("fill", "stroke" or "both" on a marker, true on a stroke or fill), so classes need only their colour. A level's size scales the whole symbol so its largest marker is that size.
+  classColor marks what takes each class's colour ("fill", "stroke" or "both" on a marker, true on a stroke or fill), on any number of layers, so classes need only their colour. A level's size scales the whole symbol so its largest marker is that size.
 - summary: one or two plain sentences on what you changed and why, for the developer.
 ${scopeRule("the listed properties of the levels given (the picked level and the levels below it)", "Symbology")}`;
 
