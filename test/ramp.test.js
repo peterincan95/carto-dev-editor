@@ -86,3 +86,18 @@ test("custom gradients: exact at their stops, blended in OKLab, reversible", asy
   // Stops cleaned: sorted, clamped, ends added
   assert.deepEqual(gradientStops([[0.5, "#112233"], [0.2, "#445566"]]), [[0, "#445566"], [0.2, "#445566"], [0.5, "#112233"], [1, "#112233"]]);
 });
+
+test("gradientFrom: a custom gradient that matches the ramp it starts from", async () => {
+  const { gradientFrom } = await import("../src/ramp-picker.js");
+  const { rampRgbAt, isGradient, COLORMAPS } = await import("../src/shared/ramp.js");
+  for (const id of ["scm/batlow", "cmocean/thermal", COLORMAPS.at(-1).id]) {
+    const g = gradientFrom(id);
+    assert.ok(isGradient(g) && g.length <= 12 && g[0][0] === 0 && g.at(-1)[0] === 1, id);
+    let off = 0;
+    for (let i = 0; i <= 100; i++) {
+      const a = rampRgbAt(id, i / 100), b = rampRgbAt(g, i / 100);
+      off = Math.max(off, ...a.map((v, c) => Math.abs(v - b[c])));
+    }
+    assert.ok(off < 20, `${id} off by ${off}`);
+  }
+});

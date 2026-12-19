@@ -55,7 +55,10 @@ React and TypeScript apps: the same, with `react()` first and
   shapes the look: grouped under short comment lines (`// Lighting`), one
   value per line, each with a comment giving its unit or range
   (`// px`, `// 0–1`, `// "sun or virtual"`). Global settings builds its
-  controls from those comments. Layers get one object each
+  controls from those comments, and its groups from the objects: nest
+  variants of one thing (`CONFIG.film.kodak`, `CONFIG.film.vhs`) in one
+  object so they show as subgroups of it, and name related values after the
+  main one (`bloom`, `bloomThreshold`) so they fold together. Layers get one object each
   (`CONFIG.parcels`), with class arrays inside for discrete classes. A layer's
   look values go in its object, never as loose top-level keys: they're edited
   in Symbology, not Global settings (features.md).

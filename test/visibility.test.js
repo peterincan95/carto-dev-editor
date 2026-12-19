@@ -80,3 +80,23 @@ test("a class shown during a solo leaves the others as they were after it", () =
   vis.solo(items, "z");
   assert.equal(seen(), "xyzb");
 });
+
+test("reset puts everything back, solo included, but keeps what the app switched since", () => {
+  const { on, items, vis } = nested();
+  const start = { ...on };
+  vis.toggle(items, "g2");
+  vis.solo(items, "y");
+  vis.reset(items);
+  assert.deepEqual(on, start);
+  assert.ok(!vis.isSolo("y"));
+  vis.toggle(items, "b");
+  on.b = true;    // the app's own switch
+  vis.toggle(items, "a");
+  vis.reset(items);
+  assert.deepEqual(on, start);
+  vis.solo(items, "a");   // hides b
+  on.b = true; on.b = false; on.a = false;   // the app hides a
+  vis.reset(items);
+  assert.equal(on.a, false);
+  assert.equal(on.b, true);
+});

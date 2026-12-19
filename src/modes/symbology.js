@@ -450,6 +450,13 @@ export const symbologyMode = {
       return line;
     }
     const syncSwitches = (items = switchable().items) => rows.forEach((r) => r.sync(items));
+    // Closing the panel puts the map back as it was
+    function resetVisibility() {
+      rows = [];
+      const { items, hiders } = switchable();
+      visibility.reset(items);
+      applyHidden(hiders);
+    }
     // The app's own layer switches change them too
     const onPageClick = () => setTimeout(() => { if (rows.length) syncSwitches(); });
 
@@ -806,7 +813,7 @@ export const symbologyMode = {
       if (!popup || ui.popup.current() !== popup) {
         popup = ui.popup.open({
           title: "Layers", body: [], wide: false, sizeKey: "symbology", at: { x: innerWidth - 420, y: 90 },
-          onCancel: () => asker.close(),
+          onCancel: () => { asker.close(); resetVisibility(); },
         });
       }
     }
@@ -882,6 +889,7 @@ export const symbologyMode = {
         symWin?.win.close();
         closeMenu();
         asker.close();
+        resetVisibility();
       },
       refresh: () => {
         render();

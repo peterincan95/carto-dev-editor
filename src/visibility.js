@@ -16,7 +16,15 @@ export function switchOf(entry) {
 export function createVisibility() {
   let solo = null;     // the soloed item's key
   let before = null;   // key -> whether it was on before the solo
-  const set = (item, v) => { if (!!item.get() !== v) item.set(v); };
+  const touched = new Map();   // key -> { was: on before any of this, now: what it was last set to }
+  const set = (item, v) => {
+    const on = !!item.get();
+    if (on === v) return;
+    // Switched by the app since: its choice is the one to go back to
+    const t = touched.get(item.key);
+    touched.set(item.key, { was: t && t.now === on ? t.was : on, now: v });
+    item.set(v);
+  };
   const find = (items, key) => items.find((i) => i.key === key);
   // An item and everything it's in
   const chain = (items, key) => {
@@ -52,6 +60,15 @@ export function createVisibility() {
         set(i, true);
         before?.set(i.key, true);
       }
+    },
+    /** Put everything back as it was before any of this, except what the app has switched since */
+    reset(items) {
+      for (const i of items) {
+        const t = touched.get(i.key);
+        if (t && !!i.get() === t.now && t.was !== t.now) i.set(t.was);
+      }
+      touched.clear();
+      solo = before = null;
     },
     /** Show one item alone; the same one again brings back what showed before */
     solo(items, key) {

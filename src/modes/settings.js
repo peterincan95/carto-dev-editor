@@ -2,10 +2,13 @@
 // symbology (that's Symbology mode): basemap, lighting, fog, camera, timing,
 // any other setting the app keeps in config.
 //
-// Groups come from the config file itself: each nested object is a group,
-// and so is each section a short comment line starts (`// Lighting`). Every
-// group folds away and remembers it. Search finds a value by name, key,
-// comment or group.
+// Groups come from the config file itself: each of the module's objects is
+// a group, an object inside one is a subgroup of it (CONFIG.film.kodak inside
+// Film), and so is each section a short comment line starts (`// Lighting`).
+// In a group of ten or more values, three or more named after one of them
+// (bloom, bloomThreshold, bloomTint) become a subgroup too. Groups start
+// closed and stay open once opened, until the next save. Search finds a value
+// by name, key, comment or group.
 //
 // Only what this page uses: values the app hasn't read (src/track.js) go in
 // one closed group at the end, "Not read by this page yet".
@@ -52,7 +55,7 @@ import { used, readBy } from "../track.js";
 import { createConfigAccess, control, humanize, inferType, numberRange, parsePath, pathText } from "../config.js";
 import { reverseKeyOf, rampEdits, rampValueOf } from "../ramp-picker.js";
 
-const STORE = "carto-dev-editor:settings-toggled";   // groups toggled from how they start
+const STORE = "carto-dev-editor:settings-open";   // groups opened since the last save
 const IDLE = "(not read)";
 const CAMERA = "(camera)";
 
@@ -72,6 +75,41 @@ export function optionsInHint(hint, value) {
   const words = hint.split(/\s*,\s*(?:or\s+)?|\s+or\s+/).map((w) => w.trim());
   if (words.length < 2 || words.length > 10 || !words.every((w) => /^[\w-]+$/.test(w))) return null;
   return words.includes(value) ? words : null;
+}
+
+// A group's own values, its subgroups, and every value in it and below
+export const fieldsOf = (g) => g.items.filter((it) => it.field).map((it) => it.field);
+export const allFields = (g) => g.items.flatMap((it) => (it.field ? [it.field] : allFields(it.group)));
+export const flatGroups = (gs) => gs.flatMap((g) => [g, ...flatGroups(g.items.filter((it) => it.group).map((it) => it.group))]);
+
+// Like settings: in a group of many values, a value and those named after it
+// ("bloom", "bloomThreshold", "bloomTint") fold into a subgroup of their own
+// when there are three or more, where the first of them was.
+const CLUSTER_IN = 10;    // values in the group, at least
+const CLUSTER_OF = 3;     // values in the subgroup, at least
+export function clusters(g) {
+  const own = g.items.filter((it) => it.field && typeof it.field.key === "string");
+  if (g.id === IDLE || own.length < CLUSTER_IN) return;
+  const named = (key, base) => key === base || (key.startsWith(base) && /^[A-Z0-9]/.test(key.slice(base.length)));
+  const taken = new Set();
+  const into = new Map();   // item -> its subgroup
+  for (const base of own.map((it) => it.field.key).sort((a, b) => a.length - b.length)) {
+    if (taken.has(base)) continue;
+    const members = own.filter((it) => !taken.has(it.field.key) && named(it.field.key, base));
+    if (members.length < CLUSTER_OF || members.length === own.length) continue;
+    const title = humanize(base);
+    const sub = { id: `${g.id}|~${base}`, title, full: g.root ? title : `${g.full} › ${title}`, items: members.map((it) => ({ field: it.field })) };
+    for (const it of members) { taken.add(it.field.key); into.set(it, sub); }
+  }
+  if (!into.size) return;
+  const placed = new Set();
+  g.items = g.items.flatMap((it) => {
+    const sub = into.get(it);
+    if (!sub) return [it];
+    if (placed.has(sub)) return [];
+    placed.add(sub);
+    return [{ group: sub }];
+  });
 }
 
 /** The field definition for a value: { type, ...range/options } or null if it isn't a setting */
@@ -101,8 +139,12 @@ export const settingsMode = {
     const cfg = createConfigAccess(ui);
     let popup = null;
     let query = "";
-    const toggled = new Set(JSON.parse(localStorage.getItem(STORE) || "[]"));
-    const saveToggled = () => localStorage.setItem(STORE, JSON.stringify([...toggled]));
+    // Groups start closed. Those opened are kept until the next save, so after
+    // a save the mode opens with every group closed again.
+    const kept = new Set((() => { try { return JSON.parse(localStorage.getItem(STORE) || "[]"); } catch { return []; } })());
+    const keep = () => localStorage.setItem(STORE, JSON.stringify([...kept]));
+    let opened = new Set(kept);   // open in the panel now
+    localStorage.removeItem("carto-dev-editor:settings-toggled");   // the old way: groups toggled from open
     const expanded = new Set();   // groups whose list of more settings is open
 
     // Settings shown beyond the app's main ones, and main ones put away (.dev-editor.json)
@@ -144,20 +186,23 @@ export const settingsMode = {
       return out;
     }
 
-    // Groups: [{ id, title, fields: [{ key, file, path, value, def, hint }], closedAtFirst? }]
+    // Groups, as a tree: [{ id, title, full, items: [{ field } | { group }], muted? }]
+    // A nested object is a subgroup of its object's group, and so is a section
+    // a comment starts; the module's own objects are the top level. Items keep
+    // the file's order. fields(g) and subgroups(g) read them.
     async function groups() {
       const spec = ui.registry.get("settings") ?? {};
       const overrides = Object.fromEntries(Object.entries(spec.fields ?? {}).map(([k, v]) => [pathText(parsePath(k)), v]));
       const cameraPaths = new Set(Object.keys(spec.camera?.get?.() ?? {}).map((t) => pathText(parsePath(t))));
       const skip = symbologyObjects();
-      const out = [];
+      const top = [];
+      const node = (id, title, parent) => ({ id, title, full: parent && !parent.root ? `${parent.full} › ${title}` : title, items: [] });
       for (const { file, module } of cfg.sources) {
         const { comments = {}, sections = {} } = await cfg.commentsFor(file);
-        const walk = (obj, path) => {
-          if (skip.has(obj)) return;
-          const base = path.slice(1).map((p) => humanize(p)).join(" › ");
-          let group = { id: `${file}|${pathText(path)}`, title: base || "General", fields: [] };
-          out.push(group);
+        // g: the group for obj's own values; a module's object puts its objects and sections at the top
+        const walk = (obj, path, g) => {
+          const add = (child) => (g.root ? top.push(child) : g.items.push({ group: child }));
+          let cur = g;
           // Reverse keys that belong to a ramp key beside them
           const reverseKeys = new Set(Object.entries(obj).filter(([k, v]) => inferType(k, v) === "colormap").map(([k]) => reverseKeyOf(k, overrides[pathText([...path, k])] || {})));
           for (const [key, value] of Object.entries(obj)) {
@@ -165,34 +210,50 @@ export const settingsMode = {
             if (reverseKeys.has(key) && typeof value === "boolean") continue;
             const id = pathText(p);
             if (value && typeof value === "object" && !Array.isArray(value)) {
-              walk(value, p);
+              if (skip.has(value)) continue;
+              const child = node(`${file}|${id}`, humanize(key), g);
+              add(child);
+              walk(value, p, child);
               continue;
             }
-            // A section comment above a key starts a new group in this object
+            // A section comment above a key starts a subgroup for the keys after it
             if (sections[id]) {
-              group = { id: `${file}|${id}`, title: base ? `${base} › ${sections[id]}` : sections[id], fields: [] };
-              out.push(group);
+              cur = node(`${file}|${id}`, sections[id], g);
+              add(cur);
             }
             if (overrides[id] === false || cameraPaths.has(id)) continue;
             const hint = overrides[id]?.hint ?? comments[id] ?? "";
             const def = fieldDef(key, value, hint, overrides[id] || {});
             if (!def) continue;
-            group.fields.push({ id, edited: ui.session.valueOf(`value|${file}|${id}`) !== undefined, key, file, path: p, obj, value: def.type === "colormap" ? rampValueOf(obj, key, def) : value, hint, def, idle: !used(file, p) });
+            cur.items.push({ field: { id, edited: ui.session.valueOf(`value|${file}|${id}`) !== undefined, key, file, path: p, obj, value: def.type === "colormap" ? rampValueOf(obj, key, def) : value, hint, def, idle: !used(file, p) } });
           }
         };
         for (const [name, value] of Object.entries(module)) {
-          if (value && typeof value === "object" && !Array.isArray(value)) walk(value, [name]);
+          if (!value || typeof value !== "object" || Array.isArray(value) || skip.has(value)) continue;
+          const g = { ...node(`${file}|${name}`, "General"), root: true };
+          top.push(g);
+          walk(value, [name], g);
         }
       }
-      // Values the page hasn't read: one group at the end, closed. Most belong
-      // to another page or a removed feature; a few to a code path that hasn't
-      // run yet (they move up once it has).
-      const idle = { id: IDLE, title: "Not read by this page yet", fields: [], closedAtFirst: true, muted: true };
-      for (const g of out) {
-        idle.fields.push(...g.fields.filter((f) => f.idle).map((f) => ({ ...f, label: `${g.title} › ${f.def.label ?? humanize(f.key)}` })));
-        g.fields = g.fields.filter((f) => !f.idle);
-      }
-      return [...out, idle].filter((g) => g.fields.length);
+      // Values the page hasn't read: one group at the end, with the same
+      // subgroups. Most belong to another page or a removed feature; a few to
+      // a code path that hasn't run yet (they move up once it has).
+      const sift = (g) => {
+        const items = g.items.flatMap((it) => {
+          if (it.field) return it.field.idle ? [it] : [];
+          const sub = sift(it.group);
+          return sub ? [{ group: sub }] : [];
+        });
+        g.items = g.items.filter((it) => !it.field?.idle);
+        return items.length ? { id: `${IDLE}|${g.id}`, title: g.title, full: g.full, items, muted: true } : null;
+      };
+      const idle = { id: IDLE, title: "Not read by this page yet", full: "", items: top.map(sift).filter(Boolean).map((group) => ({ group })), muted: true };
+      const keep = (g) => {
+        g.items = g.items.filter((it) => it.field || keep(it.group));
+        clusters(g);
+        return g.items.length > 0;
+      };
+      return [...top, idle].filter(keep);
     }
 
     // f.toggle: "hide" (a shown row in a list with main settings) or "show" (a found row not shown yet)
@@ -247,7 +308,7 @@ export const settingsMode = {
     // Ask Claude: every setting the page reads, shown or not
     const asker = createSettingsAsk({
       ui, cfg,
-      fields: async () => (await groups()).filter((g) => g.id !== IDLE).flatMap((g) => g.fields.map((f) => ({ ...f, group: g.title }))),
+      fields: async () => flatGroups((await groups()).filter((g) => g.id !== IDLE)).flatMap((g) => fieldsOf(g).map((f) => ({ ...f, group: g.full }))),
       redraw: () => render(),
     });
 
@@ -280,15 +341,15 @@ export const settingsMode = {
           f.hint ? h("span", { class: "ed-note" }, f.hint) : null))) : null);
     }
 
-    function details(id, title, count, closedAtFirst, content, { muted = false, forceOpen = false } = {}) {
-      const open = forceOpen || (closedAtFirst ? toggled.has(id) : !toggled.has(id));
+    function details(id, title, count, content, { muted = false, forceOpen = false } = {}) {
+      const open = forceOpen || opened.has(id);
       const det = h("details", { class: "ed-group", open, "data-muted": muted || null },
         h("summary", {}, title, count != null ? h("span", { class: "ed-note" }, ` ${count}`) : null),
         content);
       det.addEventListener("toggle", () => {
         if (forceOpen) return;
-        if (det.open === !closedAtFirst) toggled.delete(id); else toggled.add(id);
-        saveToggled();
+        if (det.open) { opened.add(id); kept.add(id); } else { opened.delete(id); kept.delete(id); }
+        keep();
       });
       return det;
     }
@@ -299,7 +360,7 @@ export const settingsMode = {
       const name = cam.label ?? "Start view";
       const paths = Object.keys(cam.get());
       if (q && ![name, ...paths].join(" ").toLowerCase().includes(q)) return null;
-      return details(CAMERA, name, null, false, [
+      return details(CAMERA, name, null, [
         h("p", { class: "ed-note" }, `Move the map, then write the view into ${paths.join(", ")}.`),
         h("div", { class: "ed-actions-row" },
           h("button", { type: "button", class: "ed-btn", onclick: useView }, icon("camera", 14), " Use current view")),
@@ -315,7 +376,7 @@ export const settingsMode = {
       const all = await groups();
       const main = mainPaths();
       if (!popup || ui.popup.current() !== popup) return;
-      const match = (g, f) => !q || [f.key, f.label ?? f.def.label ?? humanize(f.key), f.hint, g.title, pathText(f.path)].join(" ").toLowerCase().includes(q);
+      const match = (g, f) => !q || [f.key, f.label ?? f.def.label ?? humanize(f.key), f.hint, g.full, pathText(f.path)].join(" ").toLowerCase().includes(q);
       const search = h("input", { class: "ed-input", type: "search", placeholder: "Search settings", "aria-label": "Search settings", value: query });
       search.addEventListener("input", () => {
         query = search.value;
@@ -325,25 +386,30 @@ export const settingsMode = {
           s.setSelectionRange(s.value.length, s.value.length);
         });
       });
-      const sections = all.map((g) => {
-        // Not read by this page: all of it, as before
-        const curated = main && g.id !== IDLE;
+      // A group and its subgroups, in the file's order: { el, n } (n: values matched), or null when searching finds none
+      const section = (g, curated) => {
         if (q) {
-          const fields = g.fields.filter((f) => match(g, f))
-            .map((f) => ({ ...f, toggle: !curated ? null : isShown(f, main) ? "hide" : "show" }));
-          if (!fields.length) return null;
-          return details(g.id, g.title, fields.length, !!g.closedAtFirst, fields.map(row), { muted: g.muted, forceOpen: true });
+          let n = 0;
+          const content = g.items.map((it) => {
+            if (it.group) { const s = section(it.group, curated); n += s?.n ?? 0; return s?.el; }
+            if (!match(g, it.field)) return null;
+            n++;
+            return row({ ...it.field, toggle: !curated ? null : isShown(it.field, main) ? "hide" : "show" });
+          }).filter(Boolean);
+          return n ? { n, el: details(g.id, g.title, n, content, { muted: g.muted, forceOpen: true }) } : null;
         }
-        if (!curated) return details(g.id, g.title, g.fields.length, !!g.closedAtFirst, g.fields.map(row), { muted: g.muted });
-        const shown = g.fields.filter((f) => isShown(f, main));
-        const extra = g.fields.filter((f) => !isShown(f, main));
-        // A group with nothing shown starts closed: open it to add from it
-        return details(g.id, g.title, extra.length ? `${shown.length} of ${g.fields.length}` : shown.length, !shown.length,
-          [...shown.map((f) => row({ ...f, toggle: "hide" })), moreList(g, extra)], { muted: !shown.length });
-      }).filter(Boolean);
+        const total = allFields(g).length;
+        if (!curated) return { el: details(g.id, g.title, total, g.items.map((it) => (it.field ? row(it.field) : section(it.group, curated).el)), { muted: g.muted }) };
+        const shown = allFields(g).filter((f) => isShown(f, main)).length;
+        const content = g.items.map((it) => (it.group ? section(it.group, curated).el : isShown(it.field, main) ? row({ ...it.field, toggle: "hide" }) : null));
+        return { el: details(g.id, g.title, shown < total ? `${shown} of ${total}` : shown, [...content, moreList(g, fieldsOf(g).filter((f) => !isShown(f, main)))], { muted: !shown }) };
+      };
+      // Not read by this page: all of it, as before
+      const sections = all.map((g) => section(g, main && g.id !== IDLE)?.el).filter(Boolean);
       const camera = cameraGroup(q);
-      const count = all.filter((g) => g.id !== IDLE).reduce((n, g) => n + g.fields.length, 0);
-      const shownCount = main ? all.filter((g) => g.id !== IDLE).reduce((n, g) => n + g.fields.filter((f) => isShown(f, main)).length, 0) : count;
+      const read = all.filter((g) => g.id !== IDLE).flatMap(allFields);
+      const count = read.length;
+      const shownCount = main ? read.filter((f) => isShown(f, main)).length : count;
       const refresh = ui.registry.get("settings")?.refresh || ui.registry.get("symbology")?.refresh;
       popup.update({
         actions: [iconButton("sparkle", "Ask Claude", () => asker.toggle(), { "aria-pressed": String(asker.isOpen()) })],
@@ -364,6 +430,7 @@ export const settingsMode = {
 
     return {
       start() {
+        opened = new Set(kept);
         popup = ui.popup.open({
           title: "Global settings", body: [], wide: true, sizeKey: "settings", at: { x: innerWidth - 540, y: 90 },
           onCancel: () => { asker.close(); popup = null; ui.setMode(null); },
@@ -376,6 +443,8 @@ export const settingsMode = {
         popup = null;
       },
       refresh: () => { render(); },
+      // After a save: the next time the mode opens, every group starts closed
+      saved() { kept.clear(); keep(); },
     };
   },
 };

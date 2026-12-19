@@ -254,6 +254,7 @@ export function startEditor(options = {}) {
     try {
       const n = session.count();
       const { files, errors } = await session.save();
+      for (const { impl } of modes.values()) impl.saved?.();
       if (errors.length) {
         const ok = n - errors.length;
         ui.toast(`${ok ? `Saved ${ok}, but ` : ""}${errors.length} edit${errors.length > 1 ? "s" : ""} not saved. ${errors[0].label}: ${errors[0].error}`, "error");
