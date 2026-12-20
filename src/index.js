@@ -7,6 +7,11 @@
 // Ctrl+Z, Ctrl+Shift+Z. Unsaved edits and undo survive a reload (Vite's too),
 // in sessionStorage; closing the tab drops them (the page warns).
 //
+// Drag the toolbar to the left or right edge of the window to dock the editor
+// there: a full-height panel (drag its inner edge for width) with the toolbar
+// on top and the mode's panel below, and the page moved over to make room
+// (<html data-dev-editor-dock="left">). Drag the toolbar off to float it again.
+//
 // While a mode is on, <body data-dev-editor-mode="copy"> is set: the app
 // should ignore its own map clicks and hovers then. Hold Alt to use the app
 // normally. Esc closes the popup, then turns the mode off. Ctrl+Shift+E hides
@@ -27,6 +32,8 @@
 import css from "./styles.css?inline";
 import monoLatin from "./fonts/roboto-mono-latin.woff2?url";
 import monoLatinExt from "./fonts/roboto-mono-latin-ext.woff2?url";
+import sansLatin from "./fonts/inter-latin.woff2?url";
+import sansLatinExt from "./fonts/inter-latin-ext.woff2?url";
 import { h, icon, createPopup, createHighlight, toast } from "./ui.js";
 import { createSession } from "./session.js";
 import { createConfigAccess } from "./config.js";
@@ -78,15 +85,22 @@ export function startEditor(options = {}) {
   sheet.replaceSync(css);
   root.adoptedStyleSheets = [sheet];
   document.body.append(host);
-  // Styles that must live in the page: the editor's typeface (fonts can't be
-  // declared inside a shadow root; a name of its own keeps it apart from the
-  // app's fonts) and Copy mode's marking of text that isn't copy (::highlight)
+  // Styles that must live in the page: the editor's typefaces, Inter and Roboto
+  // Mono for code (fonts can't be declared inside a shadow root; names of their
+  // own keep them apart from the app's fonts), Copy mode's marking of text that
+  // isn't copy (::highlight) and the docked layout
+  const LATIN_EXT = "U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF";
+  const LATIN = "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD";
+  const face = (family, weights, url, range) => `@font-face { font-family: "${family}"; font-style: normal; font-weight: ${weights}; font-display: swap; src: url("${url}") format("woff2"); unicode-range: ${range}; }\n`;
   document.head.append(h("style", { "data-dev-editor": "" },
-    `@font-face { font-family: "Dev Editor Mono"; font-style: normal; font-weight: 100 700; font-display: swap; src: url("${monoLatinExt}") format("woff2");`
-      + " unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF; }\n"
-      + `@font-face { font-family: "Dev Editor Mono"; font-style: normal; font-weight: 100 700; font-display: swap; src: url("${monoLatin}") format("woff2");`
-      + " unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }\n"
-      + "::highlight(dev-editor-data) { background-color: rgb(120 120 120 / 0.45); color: #b5b5b5; }"));
+    face("Dev Editor Sans", "100 900", sansLatinExt, LATIN_EXT) + face("Dev Editor Sans", "100 900", sansLatin, LATIN)
+      + face("Dev Editor Mono", "100 700", monoLatinExt, LATIN_EXT) + face("Dev Editor Mono", "100 700", monoLatin, LATIN)
+      + "::highlight(dev-editor-data) { background-color: rgb(120 120 120 / 0.45); color: #b5b5b5; }\n"
+      // Docked: the page's body becomes the box beside the panel, and holds the app's fixed elements too
+      + "html[data-dev-editor-dock] { overflow: hidden !important; }\n"
+      + "html[data-dev-editor-dock] > body { position: fixed !important; top: 0 !important; bottom: 0 !important; width: auto !important; height: auto !important; min-height: 0 !important; margin: 0 !important; overflow: auto; transform: translate(0); }\n"
+      + "html[data-dev-editor-dock=left] > body { left: var(--dev-editor-dock-width) !important; right: 0 !important; }\n"
+      + "html[data-dev-editor-dock=right] > body { left: 0 !important; right: var(--dev-editor-dock-width) !important; }"));
 
   let hidden = localStorage.getItem(`${STORE}hidden`) === "1";
   const modals = [];   // open modal dialogs, in opening order
@@ -113,11 +127,26 @@ export function startEditor(options = {}) {
     document.addEventListener(type, raiseSoon, true);
   }
 
+  // ---- dock: where the editor sits when docked (side null: floating)
+  const DOCK_W = 360, DOCK_MIN = 280;
+  const dockSlot = h("div", { class: "ed-dock-slot" });
+  const dockHead = h("div", { class: "ed-dock-head" });
+  const dockResize = h("div", { class: "ed-dock-resize", "aria-hidden": "true", title: "Drag to resize, double-click to reset" });
+  const dockEl = h("div", { class: "ed-dock", hidden: true }, dockHead, dockSlot, dockResize);
+  const preview = h("div", { class: "ed-dock-preview", hidden: true });
+  root.append(dockEl, preview);
+  let dock = null;   // { side, width } while docked
+  try {
+    const d = JSON.parse(localStorage.getItem(`${STORE}dock`));
+    if (d?.side === "left" || d?.side === "right") dock = { side: d.side, width: d.width || DOCK_W };
+  } catch { /* floating */ }
+
   const session = createSession(() => refresh(), { store: `${STORE}session:${location.pathname}` });
   const inEditor = (e) => e.composedPath().includes(host);
   const ui = {
     root, host, session, options: opts, registry: editor, inEditor,
-    popup: createPopup(root),
+    popup: createPopup(root, { slot: () => (dock ? dockSlot : null) }),
+    dockRect: () => (dock && !hidden ? dockEl.getBoundingClientRect() : null),
     highlight: createHighlight(root),
     toast: (m, k) => toast(root, m, k),
     setMode: (id) => setMode(id),
@@ -146,7 +175,7 @@ export function startEditor(options = {}) {
   editor.onChange(buildModes);
 
   // ---- toolbar
-  const grip = h("div", { class: "ed-grip", title: "Drag to move. Ctrl+Shift+E hides the editor." }, icon("grip", 16));
+  const grip = h("div", { class: "ed-grip", title: "Drag to move, or to a side to dock. Ctrl+Shift+E hides the editor." }, icon("grip", 16));
   const undoBtn = h("button", { type: "button", class: "ed-tool", onclick: () => undo() }, icon("undo"));
   const redoBtn = h("button", { type: "button", class: "ed-tool", onclick: () => redo() }, icon("redo"));
   const listBtn = h("button", { type: "button", class: "ed-tool", "aria-label": "Unsaved edits", title: "Unsaved edits", onclick: () => showChanges() }, icon("list"));
@@ -175,6 +204,82 @@ export function startEditor(options = {}) {
     for (const { impl } of modes.values()) impl.refresh?.();
   }
 
+  // ---- docking
+  const clampWidth = (w) => Math.round(Math.min(Math.max(DOCK_MIN, w), Math.max(DOCK_MIN, innerWidth - 240)));
+  let resizeFrame = 0;
+  // The page's layout changed size: tell the app (maps listen for resize)
+  const pageResized = () => {
+    cancelAnimationFrame(resizeFrame);
+    resizeFrame = requestAnimationFrame(() => dispatchEvent(new Event("resize")));
+  };
+  function applyDock() {
+    const html = document.documentElement;
+    const on = dock && !hidden;
+    if (on) {
+      dock.width = clampWidth(dock.width);
+      html.dataset.devEditorDock = dock.side;
+      html.style.setProperty("--dev-editor-dock-width", `${dock.width}px`);
+      dockEl.dataset.side = dock.side;
+      dockEl.style.width = `${dock.width}px`;
+    } else {
+      delete html.dataset.devEditorDock;
+      html.style.removeProperty("--dev-editor-dock-width");
+    }
+    dockEl.hidden = !dock;
+  }
+  function setDock(side, at) {
+    dock = side ? { side, width: dock?.width ?? JSON.parse(localStorage.getItem(`${STORE}dock`) || "{}").width ?? DOCK_W } : null;
+    localStorage.setItem(`${STORE}dock`, JSON.stringify(dock ?? { side: null, width: JSON.parse(localStorage.getItem(`${STORE}dock`) || "{}").width }));
+    if (dock) {
+      dockHead.append(toolbar, hint);
+      toolbar.style.left = toolbar.style.top = "";
+      delete toolbar.dataset.placed;
+    } else {
+      root.insertBefore(toolbar, preview.nextSibling);
+      root.insertBefore(hint, toolbar.nextSibling);
+      if (at) placeToolbar(at.x, at.y);
+    }
+    applyDock();
+    ui.popup.rehome();
+    placeHint();
+    pageResized();
+  }
+  // The edge a drag is near, if any
+  const EDGE = 28;
+  const edgeAt = (x) => (x < EDGE ? "left" : x > innerWidth - EDGE ? "right" : null);
+  function showPreview(side) {
+    preview.hidden = !side;
+    if (!side) return;
+    const w = clampWidth(dock?.width ?? JSON.parse(localStorage.getItem(`${STORE}dock`) || "{}").width ?? DOCK_W);
+    preview.style.width = `${w}px`;
+    preview.style.left = side === "left" ? "0" : "";
+    preview.style.right = side === "right" ? "0" : "";
+  }
+  dockResize.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    dockResize.setPointerCapture(e.pointerId);
+    dockResize.dataset.active = "";
+    const move = (ev) => {
+      dock.width = clampWidth(dock.side === "left" ? ev.clientX : innerWidth - ev.clientX);
+      applyDock();
+      pageResized();
+    };
+    const up = () => {
+      dockResize.removeEventListener("pointermove", move);
+      dockResize.removeEventListener("pointerup", up);
+      delete dockResize.dataset.active;
+      localStorage.setItem(`${STORE}dock`, JSON.stringify(dock));
+    };
+    dockResize.addEventListener("pointermove", move);
+    dockResize.addEventListener("pointerup", up);
+  });
+  dockResize.addEventListener("dblclick", () => {
+    dock.width = DOCK_W;
+    applyDock();
+    pageResized();
+    localStorage.setItem(`${STORE}dock`, JSON.stringify(dock));
+  });
+
   // Toolbar position: dragged by its grip, remembered in this browser
   function placeToolbar(x, y) {
     const r = toolbar.getBoundingClientRect();
@@ -186,27 +291,47 @@ export function startEditor(options = {}) {
     placeHint();
   }
   function placeHint() {
+    if (dock) return;
     const r = toolbar.getBoundingClientRect();
     const below = r.bottom + 40 < innerHeight;
     hint.style.left = `${Math.max(4, r.left)}px`;
     hint.style.top = below ? `${r.bottom + 6}px` : "";
     hint.style.bottom = below ? "" : `${innerHeight - r.top + 6}px`;
   }
+  // Near the left or right edge, a release docks it there; docked, pulling it
+  // away floats it again under the pointer
   grip.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
     const r = toolbar.getBoundingClientRect();
-    const dx = e.clientX - r.left, dy = e.clientY - r.top;
-    grip.setPointerCapture(e.pointerId);
-    const move = (ev) => placeToolbar(ev.clientX - dx, ev.clientY - dy);
+    let dx = e.clientX - r.left, dy = e.clientY - r.top;
+    const start = { x: e.clientX, y: e.clientY };
+    let edge = null;
+    const move = (ev) => {
+      if (dock) {
+        if (Math.hypot(ev.clientX - start.x, ev.clientY - start.y) < 24) return;
+        dx = 12; dy = 16;
+        setDock(null, { x: ev.clientX - dx, y: ev.clientY - dy });
+      }
+      placeToolbar(ev.clientX - dx, ev.clientY - dy);
+      edge = edgeAt(ev.clientX);
+      showPreview(edge);
+    };
     const up = () => {
-      grip.removeEventListener("pointermove", move);
-      grip.removeEventListener("pointerup", up);
+      removeEventListener("pointermove", move, true);
+      removeEventListener("pointerup", up, true);
+      showPreview(null);
+      if (dock) return;
+      if (edge) return setDock(edge);
       const p = toolbar.getBoundingClientRect();
       localStorage.setItem(`${STORE}toolbar`, JSON.stringify({ x: p.left, y: p.top }));
     };
-    grip.addEventListener("pointermove", move);
-    grip.addEventListener("pointerup", up);
+    // On the window, capturing: moving the toolbar into or out of the dock would
+    // drop a pointer capture, and modes that take clicks stop the page's events
+    addEventListener("pointermove", move, true);
+    addEventListener("pointerup", up, true);
   });
   addEventListener("resize", () => {
+    if (dock) return;
     if (toolbar.dataset.placed !== undefined) {
       const r = toolbar.getBoundingClientRect();
       placeToolbar(r.left, r.top);
@@ -304,6 +429,8 @@ export function startEditor(options = {}) {
       setMode(null);
       if (host.matches(":popover-open")) host.hidePopover();
     } else raise();
+    // The page gets its full width back while the editor is hidden
+    if (dock) { applyDock(); pageResized(); }
   }
 
   // ---- page events
@@ -381,8 +508,11 @@ export function startEditor(options = {}) {
   }
   refresh();
   raise();
-  try {
-    const p = JSON.parse(localStorage.getItem(`${STORE}toolbar`));
-    if (p) requestAnimationFrame(() => placeToolbar(p.x, p.y));
-  } catch { /* default place */ }
+  if (dock) setDock(dock.side);
+  else {
+    try {
+      const p = JSON.parse(localStorage.getItem(`${STORE}toolbar`));
+      if (p) requestAnimationFrame(() => placeToolbar(p.x, p.y));
+    } catch { /* default place */ }
+  }
 }

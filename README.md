@@ -47,7 +47,7 @@ That's all Copy, Style and Global settings need. The AI features (Ask Claude in 
 - **Ignore its own map clicks and hovers while a mode is on**: `document.body.dataset.devEditorMode` is set then (e.g. `"copy"`).
 - **Keep its look in the config modules**, read when drawing, and redraw in one function (`refresh`), so the editor can change a value and call it. It's called many times a second while a slider or gradient stop is dragged, so redraw only the layers whose look changed, and change what's drawn in place: swapping a layer, image or texture for a new one shows a gap until it has loaded (flicker). For an ArcGIS `MediaLayer` raster, repaint the element's own canvas, then set its `animationOptions`, which makes ArcGIS take the picture again in the same frame (`samples/arcgis/src/main.js`).
 - **Draw symbol hierarchies with the resolver.** Copy `src/shared/resolve.js` into the app (it has no dependencies, so builds never depend on the editor) and work out each property with `effective([layer, group, cls], "color", { color: "lighten" })`.
-- **Draw layered symbols.** Set the plugin's `icons` option, copy `src/shared/symbol.js` into the app, and give a layer entry a prop of type `symbol` (listed in `own` at each level, like any prop). Keep the simple symbol as the fallback for levels with no symbol, and show symbols in a legend with `toSVG(...)`.
+- **Draw layered symbols, on every layer.** Set the plugin's `icons` option, copy `src/shared/symbol.js` into the app, and give each layer entry a prop of type `symbol` (listed in `own` at each level, like any prop). Without it, Symbology has no symbol builder or icon libraries for that layer. Keep the simple symbol as the fallback for levels with no symbol, and show symbols in a legend with `toSVG(...)`. `samples/world/src/renderer.js` does all three geometries in raw WebGL2: a sprite atlas for markers, one pass per stroke with dashes, fills and hatches in the fill shader.
   - *ArcGIS:* draw a class with `toCIM(effective(chain, "symbol"), { color, size, opacity, icons: ICONS })`, importing `ICONS` from the icons module.
   - *WebGL:* paint point symbols into a sprite with `drawMarkers(ctx, symbol, { color, size, icons })` (`markerExtent()` gives its size), polygon fills and hatches into a texture with `fillPolygon(ctx, path, symbol, { color })`, and draw `strokeLayers(symbol, { color })` as stacked lines, bottom first. `samples/webgl/src/main.js` does all three.
 - **Say what each layer draws:** `geometry: "point" | "line" | "polygon"` on a layer entry (ArcGIS layers are read from the layer), so the tree shows the right swatches.
@@ -77,7 +77,11 @@ That's all Copy, Style and Global settings need. The AI features (Ask Claude in 
 | Esc | Close the popup, then turn the mode off |
 | Ctrl+Shift+E | Hide or show the whole editor |
 
-Drag the toolbar by its grip; it remembers where you put it. Drag a panel by its header to move it, or by any edge or corner to resize it: each kind of panel (Layers, Global settings, Performance...) remembers its size, and double-clicking an edge puts it back. The list button shows staged edits before you save; **Discard all** there puts every value back to the one in the file, as one undo step (so undo brings them back).
+Drag the toolbar by its grip; it remembers where you put it.
+
+**Docking.** Drag the toolbar to the left or right edge of the window: a blue strip shows where it will go, and releasing there docks the editor as a full-height panel, with the toolbar along its top and the mode's panel below it. The page moves over to make room. The editor makes the page's `<body>` the box beside the panel, so the app's fixed elements move with it, and sends a `resize` event so maps redraw at the new size. Drag the panel's inner edge to change its width (double-click it to reset), or drag the toolbar away to float the editor again. The side and width are remembered in this browser. Other windows, like the symbol editor, open beside the dock rather than over it.
+
+Drag a panel by its header to move it, or by any edge or corner to resize it: each kind of panel (Layers, Global settings, Performance...) remembers its size, and double-clicking an edge puts it back. The list button shows staged edits before you save; **Discard all** there puts every value back to the one in the file, as one undo step (so undo brings them back).
 
 **Unsaved edits survive reloads.** Staged edits and the undo history are kept in the tab's sessionStorage, per page, so a reload keeps them: yours, or Vite's when a source file changes (Claude editing code, say). The editor shows them again on load and says how many it restored. Closing the tab drops them, and asks first.
 
@@ -222,7 +226,7 @@ src/index.js         startEditor(), the registry, the toolbar and shortcuts
 src/session.js       staged edits, undo/redo, save, discard; kept across reloads
 src/ui.js            popup, highlight, toasts, icons
 src/styles.css       the editor's look (inside a shadow root, so it and the app can't restyle each other)
-src/fonts/           Roboto Mono, the editor's typeface (bundled, Apache 2.0)
+src/fonts/           the editor's typefaces, bundled: Inter (OFL 1.1) and Roboto Mono for code (Apache 2.0)
 src/modes/copy.js    Copy mode
 src/modes/style.js   Style mode
 src/modes/symbology.js  Symbology mode (and its registration format)
@@ -271,7 +275,7 @@ samples/webgl        three.js sample: terrain as an elevation raster on a ramp t
                      painted fills and hatches, stacked dashed lines), continuous points, lighting
 samples/world        WebGL2 sample on real data: Natural Earth 10m countries, coastline, borders, states, roads and
                      cities on Equal Earth, over tiled shaded relief; its own renderer (no library), per-feature
-                     looks in float textures, zoom-gated ranks, CPU picking
+                     looks in float textures, layered symbols on every layer, zoom-gated ranks, CPU picking
 scripts/build-world-data.py  projects Natural Earth to Equal Earth and tiles the relief for samples/world
 test/                node --test
 ```

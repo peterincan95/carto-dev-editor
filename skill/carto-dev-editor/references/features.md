@@ -78,10 +78,17 @@ Decide this first for every value a feature adds, and err towards Symbology:
   object to `position()` / `rampStops()` so the `curve` key goes along.
   `colormap` may hold a custom gradient (its stops) instead of an id: always
   pass it to the `ramp.js` functions, never look it up in `COLORMAPS`.
-- Layered symbols: a `symbol` prop (with `replaces`), the plugin's `icons`
-  option, and the copied `symbol.js`: `toCIM` for ArcGIS; `drawMarkers`,
-  `fillPolygon` and `strokeLayers` for WebGL. Keep the simple symbol as the
-  fallback when a level has none.
+- Layered symbols, on every layer by default (not on request): a `symbol`
+  prop (with `replaces`) in the layer's props and in `own` at every level,
+  the plugin's `icons` option with an `icons.js` exporting `ICONS = {}`, and
+  the copied `symbol.js`: `toCIM` for ArcGIS; for WebGL, `drawMarkers` into a
+  sprite (one per class, in an atlas), `strokeLayers` drawn as stacked passes
+  with dashes, and a symbol's fills and hatches (`fillPolygon` into a texture,
+  or the same in a shader). Keep the simple symbol as the fallback when a
+  level has none. A renderer that can't draw a symbol yet must be extended
+  before the layer ships: a `symbol` prop with no effect on the map is worse
+  than none. `samples/webgl` (three.js) and `samples/world` (raw WebGL2) are
+  worked examples.
 - The legend draws from the same resolved values (`toSVG` for symbols), so it
   follows edits.
 
@@ -98,7 +105,8 @@ user asks.
 - [ ] devDependency is `file:../carto-dev-editor` and resolves (a link in
       `node_modules`, not a copy).
 - [ ] The plugin loads only on `serve`; `copy`, `css` and `config` list files
-      that exist; `icons` is set if any layer has a `symbol` prop.
+      that exist; `icons` is set, and every Symbology layer has a `symbol`
+      prop that the renderer draws.
 - [ ] Registration is behind `import.meta.env.DEV` and uses only
       `symbology`, `settings` and `performance` (an older `"config"` or
       `"map"` key is read by nothing).

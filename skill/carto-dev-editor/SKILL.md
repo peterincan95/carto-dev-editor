@@ -47,6 +47,11 @@ Pick the job:
   no classes. Global settings is for what belongs to no one layer: basemap,
   lighting, fog, camera, animation, the page. When unsure, it's Symbology.
   Registered layers drop out of Global settings by themselves.
+- **Layered symbols by default.** Every Symbology layer, of every geometry,
+  gets a `symbol` prop at each level, the plugin's `icons` file, and drawing
+  that honours it (markers, stacked and dashed strokes, fills and hatches),
+  so the symbol builder and icon libraries work from the first version. The
+  plain look stays the fallback. Not only when the user asks (features.md).
 - **Name the main settings.** Each feature adds the few values that change its
   look most to `main` in the settings registration; the rest stay a + away.
 - **Spare UI text.** Labels only, in the app's dev UI and in the editor:

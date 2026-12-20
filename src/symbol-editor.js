@@ -73,7 +73,13 @@ export function openSymbolEditor(ui, ctx, { onClose } = {}) {
     el.style.top = `${Math.min(Math.max(8, y), innerHeight - r.height - 8)}px`;
   };
   const saved = JSON.parse(localStorage.getItem(POS) || "null");
-  requestAnimationFrame(() => place(saved?.x ?? Math.max(8, innerWidth - 980), saved?.y ?? 90));
+  // Never over the docked editor: beside it instead
+  requestAnimationFrame(() => {
+    const d = ui.dockRect?.(), w = el.getBoundingClientRect().width;
+    let x = saved?.x ?? Math.max(8, innerWidth - 980);
+    if (d && x < d.right && x + w > d.left) x = d.left > innerWidth / 2 ? d.left - w - 8 : d.right + 8;
+    place(x, saved?.y ?? 90);
+  });
   el.addEventListener("keydown", (e) => {
     if (e.key === "Escape") { e.stopPropagation(); close(); }
   });

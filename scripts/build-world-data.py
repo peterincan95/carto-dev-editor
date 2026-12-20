@@ -14,6 +14,7 @@ Output (coordinates are Equal Earth on a unit sphere, x -XMAX..XMAX, y -YMAX..YM
     <layer>.pos.bin            float32 x, y per vertex. Lines: a NaN vertex ends each line
     <layer>.fid.bin            uint16 feature index per vertex
     <layer>.idx.bin            uint32 triangle indices (polygons only)
+    countryedges               each country's rings as lines (its symbol's strokes), feature = country
     <layer>.json               per feature: c class id, r rank (when the source has one), n name, p population
     relief.json                the tile pyramid: tile size, zoom levels, which tiles exist
     relief/<z>/<x>/<y>.webp    grey shaded relief tiles; x from the left, y from the top
@@ -156,12 +157,17 @@ def countries():
     r = reader(CULTURAL / "ne_10m_admin_0_countries.shp")
     records = [rec.as_dict() for rec in r.records()]
     verts, index, fid, idx = [], {}, [], []
+    edges, edge_fid = [], []   # each country's rings as lines, for its symbol's strokes
     prog = Progress("countries", len(records))
     for n, rec in enumerate(records):
         geom = project(shapely.geometry.shape(r.shape(n).__geo_interface__)).simplify(TOLERANCE)
         geom = shapely.make_valid(geom)
         polys = [g for g in shapely.get_parts(geom) if g.geom_type == "Polygon"]
         for poly in polys:
+            for ring in [poly.exterior, *poly.interiors]:
+                c = np.asarray(ring.coords)[:, :2]
+                edges += [c.ravel(), np.array([np.nan, np.nan])]
+                edge_fid.append(np.full(len(c) + 1, n))
             for tri in shapely.get_parts(shapely.constrained_delaunay_triangles(poly)):
                 for x, y in list(tri.exterior.coords)[:3]:
                     key = (x, y, n)
@@ -172,6 +178,7 @@ def countries():
                     idx.append(index[key])
         prog.step(n + 1)
     feats = feats_of(records, lambda rec: f"c{rec['MAPCOLOR7']}", rank=False, names=True)
+    write_layer("countryedges", "line", np.concatenate(edges), np.concatenate(edge_fid), {"c": feats["c"]})
     return write_layer("countries", "polygon", np.asarray(verts).ravel(), fid, feats, idx)
 
 
@@ -218,12 +225,15 @@ def vectors():
     print("Vectors", flush=True)
     layers = {
         "countries": countries(),
+        "countryedges": None,   # written with the countries
         "coastline": lines("coastline", PHYSICAL / "ne_10m_coastline.shp", lambda rec: "coast"),
         "states": lines("states", CULTURAL / "ne_10m_admin_1_states_provinces_lines.shp", state_class),
         "borders": lines("borders", CULTURAL / "ne_10m_admin_0_boundary_lines_land.shp", border_class),
         "roads": lines("roads", CULTURAL / "ne_10m_roads.shp", lambda rec: ROAD_CLASSES.get(rec["type"])),
         "cities": cities(),
     }
+    layers["countryedges"] = {"kind": "line", "features": layers["countries"]["features"],
+                              "vertices": int((OUT / "countryedges.pos.bin").stat().st_size // 8)}
     return layers
 
 

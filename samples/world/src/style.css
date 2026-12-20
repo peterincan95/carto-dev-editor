@@ -34,6 +34,8 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #11161b; }
 .swatch { flex: none; width: 22px; height: 12px; border: 1px solid var(--line); }
 .swatch-cities { width: 10px; height: 10px; border-radius: 50%; margin: 0 6px; }
 .swatch-roads, .swatch-borders, .swatch-states { height: 3px; border: 0; }
+.swatch.swatch-symbol { width: 22px; height: 16px; margin: 0; border: 0; border-radius: 0; background: none; display: grid; place-items: center; }
+.swatch-symbol svg { width: 16px; height: 16px; }
 
 .zoom { position: fixed; right: 20px; bottom: 24px; display: flex; flex-direction: column; border: 1px solid var(--line); background: var(--card); }
 .zoom button {

@@ -5,9 +5,11 @@ import { CONFIG } from "./config.js";
 import { STRINGS } from "./strings.js";
 import { effective } from "./resolve.js";
 import { forward, inverse } from "./projection.js";
-import { createRenderer } from "./renderer.js";
+import { createRenderer, MAX_STROKES, MAX_FILLS, FILL_TEXELS, POINT_TEXELS } from "./renderer.js";
 import { createView } from "./view.js";
 import { rgb } from "./gl.js";
+import { drawMarkers, markerExtent, strokeLayers, toSVG } from "./symbol.js";
+import { ICONS } from "./icons.js";
 
 const BASE = `${import.meta.env.BASE_URL}data/`;
 const get = (path) => path.split(".").reduce((o, k) => o?.[k], STRINGS);
@@ -36,14 +38,33 @@ async function loadWorld() {
       json(`${BASE}${name}.json`),
       info.kind === "polygon" ? bin(`${BASE}${name}.idx.bin`, Uint32Array) : null,
     ]);
-    // Line breaks are NaN in the file: a far-off number the shader can test for
-    if (info.kind === "line") for (let i = 0; i < pos.length; i++) if (pos[i] !== pos[i]) pos[i] = 1e9;
-    layers[name] = { ...info, pos, fid, attrs, idx };
+    const layer = { ...info, pos, fid, attrs, idx };
+    if (info.kind === "line") {
+      // Line breaks are NaN in the file: a far-off number the shader can test for
+      for (let i = 0; i < pos.length; i++) if (pos[i] !== pos[i]) pos[i] = 1e9;
+      // Distance along each line from its start (projected units), for dashes
+      const n = pos.length / 2, dist = new Float32Array(n + 1);
+      for (let i = 1; i < n; i++) {
+        const ax = pos[i * 2 - 2], ay = pos[i * 2 - 1], bx = pos[i * 2], by = pos[i * 2 + 1];
+        dist[i] = ax > 100 || bx > 100 ? 0 : dist[i - 1] + Math.hypot(bx - ax, by - ay);
+      }
+      layer.dist = dist;
+      layer.classCount = Math.max(1, CLASS_NODES[name]?.()?.classes.length ?? 1);
+    }
+    layers[name] = layer;
   }));
   return { ...meta, relief, layers, base: BASE };
 }
 
 // ---------------------------------------------------------------- look
+
+// The config node whose classes each line layer's features belong to
+const CLASS_NODES = {
+  states: () => CONFIG.states, borders: () => CONFIG.borders, roads: () => CONFIG.roads,
+  countryedges: () => CONFIG.countries, coastline: () => null,
+};
+const SPRITE_SCALE = 2;   // sprite px per css px, times the device pixel ratio
+const symbolOf = (s) => (s?.symbol?.layers?.length ? s.symbol : null);
 
 // Layers top to bottom, as in the legend
 const ORDER = ["cities", "roads", "borders", "states", "countries", "relief"];
@@ -63,47 +84,139 @@ function perClass(node, props) {
 // Population to a size factor: 10 thousand and under at the small end, 10 million and over at the large
 const popFactor = (pop) => Math.max(0, Math.min(1, (Math.log10(Math.max(pop, 1)) - 4) / 3));
 
+// A line layer's look: per class a stack of strokes, per feature its class and rank.
+// classes: [{ id, off, strokes: [{ color, opacity, width, dash }] }], bottom stroke first.
+// Returns what picking needs: each feature's class, and each class's widest stroke (0: not drawn)
+function styleLines(L, attrs, classes) {
+  const index = new Map(classes.map((c, i) => [c.id, i]));
+  const width = new Float32Array(classes.length);
+  let most = 0;
+  classes.forEach((c, i) => {
+    const st = c.off ? [] : c.strokes.slice(0, MAX_STROKES);
+    L.cls.set(i, 0, st.length, c.off ? 1 : 0, 0, 0);
+    st.forEach((s, j) => {
+      const [r, g, b] = rgb(s.color ?? "#888888");
+      // Dashes: on, off, on, off in symbol px (an odd list repeats, as in SVG)
+      let d = (s.dash ?? []).filter((v) => v >= 0);
+      if (d.length % 2) d = [...d, ...d];
+      d = d.slice(0, 4);
+      const len = d.reduce((a, v) => a + v, 0);
+      L.cls.set(i, 1 + j * 3, r, g, b, s.opacity ?? 1);
+      L.cls.set(i, 2 + j * 3, s.width ?? 1, 0, len, 0);
+      L.cls.set(i, 3 + j * 3, d[0] ?? 0, d[1] ?? 0, d[2] ?? 0, d[3] ?? 0);
+      if ((s.opacity ?? 1) > 0) width[i] = Math.max(width[i], s.width ?? 1);
+    });
+    most = Math.max(most, st.length);
+  });
+  L.cls.upload();
+  L.strokes = most;
+  const cls = new Int16Array(attrs.c.length);
+  for (let f = 0; f < attrs.c.length; f++) {
+    const ci = index.get(attrs.c[f]) ?? -1;
+    cls[f] = ci;
+    // An unknown class: past any rank, so never drawn
+    L.feat.set(f, 0, Math.max(ci, 0), ci < 0 ? 1e10 : (attrs.r?.[f] ?? 0), 0, 0);
+  }
+  L.feat.upload();
+  return { cls, width };
+}
+
+// A line class's strokes: its layered symbol's, or one plain line
+const strokesOf = (s) => (symbolOf(s)
+  ? strokeLayers(s.symbol, { color: s.color, opacity: s.opacity })
+  : [{ color: s.color, opacity: s.opacity, width: s.width, dash: null }]);
+
+const lineInfo = {};   // layer id -> styleLines' result, for picking
+
 function styleLayers(r, world) {
   const L = r.layers;
-  // Countries: fills by class, and the coastline from the layer's outline
+  // Countries: fills by class (plain, or a symbol's fills and hatches), each
+  // class's symbol strokes on the country outlines, the coastline from the layer
   {
-    const k = perClass(CONFIG.countries, ["color", "fillOpacity"]);
+    const node = CONFIG.countries;
+    const k = perClass(node, ["color", "fillOpacity", "symbol"]);
     const { attrs } = world.layers.countries;
-    for (let i = 0; i < attrs.c.length; i++) {
-      const s = k.get(attrs.c[i]);
-      const [cr, cg, cb] = rgb(s?.color ?? "#cccccc");
-      L.countries.feat.set(i, 0, cr, cg, cb, !s || s.off ? 0 : s.fillOpacity);
+    for (let f = 0; f < attrs.c.length; f++) {
+      const s = k.get(attrs.c[f]);
+      for (let t = 0; t < FILL_TEXELS; t++) L.countries.feat.set(f, t, 0, 0, 0, 0);
+      if (!s || s.off) continue;
+      const sym = symbolOf(s);
+      if (!sym) {
+        const [cr, cg, cb] = rgb(s.color);
+        L.countries.feat.set(f, 0, cr, cg, cb, s.fillOpacity);
+        continue;
+      }
+      const fills = sym.layers.filter((l) => l.enabled !== false && l.type === "fill").reverse().slice(0, MAX_FILLS);
+      L.countries.feat.set(f, 1, fills.length, 0, 0, 0);
+      fills.forEach((l, j) => {
+        const [cr, cg, cb] = rgb(l.classColor && s.color ? s.color : (l.color ?? "#888888"));
+        const h = l.hatch;
+        L.countries.feat.set(f, 2 + j * 2, cr, cg, cb, l.opacity ?? 1);
+        L.countries.feat.set(f, 3 + j * 2, h ? 1 : 0, ((h?.angle ?? 45) * Math.PI) / 180, h?.spacing ?? 6, h?.width ?? 1);
+      });
     }
     L.countries.feat.upload();
-    const c = CONFIG.countries;
-    const [cr, cg, cb] = rgb(c.outlineColor);
-    for (let i = 0; i < world.layers.coastline.features; i++) {
-      L.coastline.feat.set(i, 0, cr, cg, cb, c.outlineOpacity);
-      L.coastline.feat.set(i, 1, c.outlineWidth, 0, 0, 0);
-    }
-    L.coastline.feat.upload();
+    lineInfo.countryedges = styleLines(L.countryedges, world.layers.countryedges.attrs, node.classes.map((c) => {
+      const s = k.get(c.id);
+      return { id: c.id, off: s.off, strokes: symbolOf(s) ? strokeLayers(s.symbol, { color: s.color }) : [] };
+    }));
+    styleLines(L.coastline, world.layers.coastline.attrs, [{
+      id: "coast", off: false,
+      strokes: [{ color: node.outlineColor, opacity: node.outlineOpacity, width: node.outlineWidth }],
+    }]);
   }
   for (const id of ["states", "borders", "roads"]) {
-    const k = perClass(CONFIG[id], ["color", "width", "opacity"]);
-    const { attrs } = world.layers[id];
-    for (let i = 0; i < attrs.c.length; i++) {
-      const s = k.get(attrs.c[i]);
-      const [cr, cg, cb] = rgb(s?.color ?? "#888888");
-      L[id].feat.set(i, 0, cr, cg, cb, !s || s.off ? 0 : s.opacity);
-      L[id].feat.set(i, 1, s?.width ?? 1, attrs.r?.[i] ?? 0, 0, 0);
-    }
-    L[id].feat.upload();
+    const node = CONFIG[id];
+    const k = perClass(node, ["color", "width", "opacity", "symbol"]);
+    lineInfo[id] = styleLines(L[id], world.layers[id].attrs, node.classes.map((c) => {
+      const s = k.get(c.id);
+      return { id: c.id, off: s.off, strokes: strokesOf(s) };
+    }));
   }
+  // Cities: circles, or each class's layered symbol drawn once into a sprite atlas
   {
     const node = CONFIG.cities;
-    const k = perClass(node, ["color", "size", "fillOpacity", "outlineColor", "outlineWidth", "outlineOpacity"]);
+    const k = perClass(node, ["color", "size", "fillOpacity", "outlineColor", "outlineWidth", "outlineOpacity", "symbol"]);
+    const K = SPRITE_SCALE * (devicePixelRatio || 1);
+    const cells = new Map();
+    let w = 0, h = 0;
+    for (const c of node.classes) {
+      const s = k.get(c.id), sym = symbolOf(s);
+      if (!sym) continue;
+      const maxSize = s.size * (1 + node.populationScaling);   // the largest city's size
+      const ext = markerExtent(sym, maxSize);
+      const px = Math.ceil(ext * 2 * K) + 2;
+      cells.set(c.id, { s, sym, maxSize, ext, px, x: w });
+      w += px;
+      h = Math.max(h, px);
+    }
+    const atlas = document.createElement("canvas");
+    atlas.width = Math.max(1, w);
+    atlas.height = Math.max(1, h);
+    const ctx = atlas.getContext("2d");
+    for (const cell of cells.values()) {
+      ctx.save();
+      ctx.translate(cell.x + cell.px / 2, cell.px / 2);
+      ctx.scale(K, K);
+      drawMarkers(ctx, cell.sym, { color: cell.s.color, size: cell.maxSize, icons: ICONS });
+      ctx.restore();
+    }
+    r.setAtlas("cities", atlas);
     const { attrs } = world.layers.cities;
     for (let i = 0; i < attrs.c.length; i++) {
       const s = k.get(attrs.c[i]);
-      if (!s) { L.cities.feat.set(i, 0, 0, 0, 0, 0); L.cities.feat.set(i, 1, 0, 0, 0, 0); continue; }
+      for (let t = 0; t < POINT_TEXELS; t++) L.cities.feat.set(i, t, 0, 0, 0, 0);
+      if (!s) continue;
+      const size = s.size * (1 + node.populationScaling * (popFactor(attrs.p[i]) * 1.6 - 0.6));
+      const cell = cells.get(attrs.c[i]);
+      if (cell) {
+        L.cities.feat.set(i, 0, 1, 1, 1, s.off ? 0 : 1);
+        L.cities.feat.set(i, 2, size, attrs.r[i], 0, cell.ext / cell.maxSize);
+        L.cities.feat.set(i, 3, (cell.x + cell.px / 2) / atlas.width, cell.px / 2 / atlas.height, (cell.ext * K) / atlas.width, (cell.ext * K) / atlas.height);
+        continue;
+      }
       const [fr, fg, fb] = rgb(s.color);
       const [or, og, ob] = rgb(s.outlineColor);
-      const size = s.size * (1 + node.populationScaling * (popFactor(attrs.p[i]) * 1.6 - 0.6));
       L.cities.feat.set(i, 0, fr, fg, fb, s.off ? 0 : s.fillOpacity);
       L.cities.feat.set(i, 1, or, og, ob, s.off ? 0 : s.outlineOpacity);
       L.cities.feat.set(i, 2, size, attrs.r[i], s.outlineWidth, 0);
@@ -149,9 +262,17 @@ function startView() {
 // ---------------------------------------------------------------- legend
 
 const legend = document.getElementById("legend");
+const GEOMETRY = { cities: "point", roads: "line", borders: "line", states: "line", countries: "polygon" };
 function swatch(id) {
   const el = document.createElement("span");
   el.className = `swatch swatch-${id}`;
+  const first = CONFIG[id].classes?.[0];
+  const sym = first && effective([CONFIG[id], first], "symbol");
+  if (sym?.layers?.length) {
+    el.classList.add("swatch-symbol");
+    el.innerHTML = toSVG(sym, { color: effective([CONFIG[id], first], "color"), icons: ICONS, geometry: GEOMETRY[id], box: 16 });
+    return el;
+  }
   if (id === "relief") el.style.background = `linear-gradient(90deg, ${CONFIG.relief.shadowColor}, ${CONFIG.relief.highlightColor})`;
   else if (id === "countries") el.style.background = `linear-gradient(90deg, ${CONFIG.countries.classes.map((c, i, a) => `${c.color} ${(i / a.length) * 100}% ${((i + 1) / a.length) * 100}%`).join(", ")})`;
   else if (id === "cities") el.style.background = CONFIG.cities.classes[0].color;
@@ -199,10 +320,11 @@ function pick(e) {
     let best = -1, bestD = Infinity;
     if (g.fade > 0) {
       for (let f = 0; f < world.layers.cities.features; f++) {
-        const t = f * 3 * 4;
+        const t = f * POINT_TEXELS * 4;
         if (Math.max(d[t + 3], d[t + 7]) <= 0 || d[t + 9] > g.maxRank) continue;
+        const r = d[t + 11] > 0 ? d[t + 8] * d[t + 11] : d[t + 8] / 2;
         const dist = Math.hypot((pos[f * 2] - wx) * s, (pos[f * 2 + 1] - wy) * s);
-        if (dist <= d[t + 8] / 2 + SLOP && dist < bestD) { best = f; bestD = dist; }
+        if (dist <= r + SLOP && dist < bestD) { best = f; bestD = dist; }
       }
     }
     if (best >= 0) return found("cities", best);
@@ -211,19 +333,19 @@ function pick(e) {
     if (!shown[id]) continue;
     const g = gateOf(CONFIG[id], zoom);
     if (g.fade <= 0) continue;
-    const { pos, fid } = world.layers[id];
-    const d = L[id].feat.data;
+    const { pos, fid, attrs } = world.layers[id];
+    const { cls, width } = lineInfo[id];
     let best = -1, bestD = Infinity;
     for (let i = 0; i + 1 < pos.length / 2; i++) {
       const ax = pos[i * 2], ay = pos[i * 2 + 1], bx = pos[i * 2 + 2], by = pos[i * 2 + 3];
       if (ax > 100 || bx > 100) continue;
       const f = fid[i];
-      const t = f * 2 * 4;
-      if (d[t + 3] <= 0 || d[t + 5] > g.maxRank) continue;
+      const w = cls[f] < 0 ? 0 : width[cls[f]];
+      if (w <= 0 || (attrs.r?.[f] ?? 0) > g.maxRank) continue;
       const dx = bx - ax, dy = by - ay;
       const k = Math.max(0, Math.min(1, ((wx - ax) * dx + (wy - ay) * dy) / (dx * dx + dy * dy || 1)));
       const dist = Math.hypot(ax + dx * k - wx, ay + dy * k - wy) * s;
-      if (dist <= d[t + 4] / 2 + SLOP && dist < bestD) { best = f; bestD = dist; }
+      if (dist <= w / 2 + SLOP && dist < bestD) { best = f; bestD = dist; }
     }
     if (best >= 0) return found(id, best);
   }
@@ -237,7 +359,8 @@ function pick(e) {
       const d2 = (wx - cx) * (by - cy) - (bx - cx) * (wy - cy);
       const d3 = (wx - ax) * (cy - ay) - (cx - ax) * (wy - ay);
       const neg = d1 < 0 || d2 < 0 || d3 < 0, pos_ = d1 > 0 || d2 > 0 || d3 > 0;
-      if (!(neg && pos_) && d[fid[a] * 4 + 3] > 0) return found("countries", fid[a]);
+      const t = fid[a] * FILL_TEXELS * 4;
+      if (!(neg && pos_) && (d[t + 3] > 0 || d[t + 4] > 0)) return found("countries", fid[a]);
     }
   }
   return null;
@@ -258,7 +381,7 @@ loadWorld().then((w) => {
   view.set(...startView());
   refresh();
   if (import.meta.env.DEV) {
-    Object.assign(window, { __world: { world, renderer, view, CONFIG } });
+    Object.assign(window, { __world: { world, renderer, view, CONFIG, refresh } });
     register();
   }
 }).catch((err) => {
@@ -297,7 +420,9 @@ function register() {
       rankAtMinZoom: { type: "number", min: 0, max: 10, step: 0.5, label: "Rank at that zoom" },
       ranksPerZoom: { type: "number", min: 0, max: 4, step: 0.1, label: "Ranks added per zoom" },
     };
+    const POINT_REPLACES = ["fillOpacity", "outlineColor", "outlineWidth", "outlineOpacity"];
     const lineProps = {
+      symbol: { type: "symbol", replaces: ["width"] },
       color: { type: "color" },
       width: { type: "number", min: 0.25, max: 6, step: 0.05, unit: "px" },
       opacity: { type: "opacity" },
@@ -305,8 +430,8 @@ function register() {
     const lineLayer = (id, extra = []) => ({
       id, label: STRINGS.legend[id], geometry: "line", node: CONFIG[id], visible: visible(id),
       props: { ...lineProps, ...zoomProps },
-      own: ["color", "width", "opacity", "minZoom", ...extra],
-      children: classes(["color", "width", "opacity"]),
+      own: ["symbol", "color", "width", "opacity", "minZoom", ...extra],
+      children: classes(["symbol", "color", "width", "opacity"]),
     });
 
     editor.register("symbology", {
@@ -316,6 +441,7 @@ function register() {
         {
           id: "cities", label: STRINGS.legend.cities, geometry: "point", node: CONFIG.cities, visible: visible("cities"),
           props: {
+            symbol: { type: "symbol", replaces: POINT_REPLACES },
             color: { type: "color" },
             size: { type: "number", min: 1, max: 24, step: 0.5, unit: "px" },
             fillOpacity: { type: "opacity" },
@@ -325,8 +451,8 @@ function register() {
             populationScaling: { type: "opacity", label: "Size by population" },
             ...zoomProps,
           },
-          own: ["size", "fillOpacity", "outlineColor", "outlineWidth", "outlineOpacity", "populationScaling", "minZoom", "rankAtMinZoom", "ranksPerZoom"],
-          children: classes(["color", "size", "fillOpacity", "outlineColor", "outlineWidth", "outlineOpacity"]),
+          own: ["symbol", "size", "fillOpacity", "outlineColor", "outlineWidth", "outlineOpacity", "populationScaling", "minZoom", "rankAtMinZoom", "ranksPerZoom"],
+          children: classes(["symbol", "color", "size", "fillOpacity", "outlineColor", "outlineWidth", "outlineOpacity"]),
         },
         lineLayer("roads", ["rankAtMinZoom", "ranksPerZoom"]),
         lineLayer("borders"),
@@ -334,6 +460,7 @@ function register() {
         {
           id: "countries", label: STRINGS.legend.countries, geometry: "polygon", node: CONFIG.countries, visible: visible("countries"),
           props: {
+            symbol: { type: "symbol", replaces: ["fillOpacity"] },
             color: { type: "color", label: "Fill colour" },
             fillOpacity: { type: "opacity" },
             blend: { type: "select", options: ["multiply", "normal"] },
@@ -341,8 +468,8 @@ function register() {
             outlineWidth: { type: "number", min: 0, max: 4, step: 0.05, unit: "px", label: "Coastline width" },
             outlineOpacity: { type: "opacity", label: "Coastline opacity" },
           },
-          own: ["blend", "fillOpacity", "outlineColor", "outlineWidth", "outlineOpacity"],
-          children: classes(["color", "fillOpacity"]),
+          own: ["symbol", "blend", "fillOpacity", "outlineColor", "outlineWidth", "outlineOpacity"],
+          children: classes(["symbol", "color", "fillOpacity"]),
         },
         {
           id: "relief", label: STRINGS.legend.relief, geometry: "polygon", node: CONFIG.relief, visible: visible("relief"),

@@ -32,7 +32,7 @@ export default defineConfig(async ({ command }) => ({
           copy: ["src/strings.js"],
           css: ["src/style.css"],
           config: ["src/config.js"],
-          // icons: "src/icons.js",   only with layered symbols
+          icons: "src/icons.js",   // layered symbols' icons (always: every layer gets a symbol prop)
         })]
       : []),
   ],

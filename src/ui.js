@@ -83,7 +83,9 @@ const SIZE_STORE = "carto-dev-editor:popup-size:";
 const MIN_W = 280, MIN_H = 160;
 const savedSize = (key) => { try { return JSON.parse(localStorage.getItem(SIZE_STORE + key)) ?? {}; } catch { return {}; } };
 
-export function createPopup(root) {
+// Docked (slot() returns the dock's panel area), the popup fills that area
+// instead: no placing, dragging or resizing.
+export function createPopup(root, { slot = () => null } = {}) {
   let current = null;
 
   function close() {
@@ -112,7 +114,9 @@ export function createPopup(root) {
     const el = h("div", { class: `ed-popup${wide ? " ed-popup-wide" : ""}`, role: "dialog", "aria-label": title },
       header, bodyEl,
       h("footer", { class: "ed-popup-footer" }, footer, status, cancelBtn, onApply ? apply : null));
-    root.append(el);
+    const home = slot();
+    el.classList.toggle("ed-popup-docked", !!home);
+    (home ?? root).append(el);
     let onBack = null;
 
     // Size: the remembered one, if any (each side kept apart, so a popup that
@@ -225,13 +229,20 @@ export function createPopup(root) {
     cancelBtn.addEventListener("click", () => cancel(true));
 
     const place = (x, y) => {
+      if (el.classList.contains("ed-popup-docked")) return;
       const r = el.getBoundingClientRect();
       el.style.left = `${Math.min(Math.max(8, x), innerWidth - r.width - 8)}px`;
       el.style.top = `${Math.min(Math.max(8, y), innerHeight - r.height - 8)}px`;
     };
     place((at?.x ?? innerWidth / 2 - 190) + (at ? 16 : 0), (at?.y ?? 90) - (at ? 20 : 0));
+    me.rehome = () => {
+      const to = slot();
+      el.classList.toggle("ed-popup-docked", !!to);
+      (to ?? root).append(el);
+      if (!to) place((at?.x ?? innerWidth / 2 - 190) + (at ? 16 : 0), (at?.y ?? 90) - (at ? 20 : 0));
+    };
     header.addEventListener("pointerdown", (e) => {
-      if (e.target.closest("button")) return;
+      if (e.target.closest("button") || el.classList.contains("ed-popup-docked")) return;
       const r = el.getBoundingClientRect();
       const dx = e.clientX - r.left, dy = e.clientY - r.top;
       const move = (ev) => place(ev.clientX - dx, ev.clientY - dy);
@@ -260,7 +271,10 @@ export function createPopup(root) {
     return true;
   }
 
-  return { open, cancel, close, leave, isOpen: () => current != null, current: () => current };
+  // The dock came or went: move the open popup to its new home
+  const rehome = () => current?.rehome?.();
+
+  return { open, cancel, close, leave, rehome, isOpen: () => current != null, current: () => current };
 }
 
 /**
