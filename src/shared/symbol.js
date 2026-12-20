@@ -28,7 +28,12 @@
 // WebGL and other canvas drawing: drawMarkers() paints a point symbol into a
 // 2D canvas (e.g. a sprite for gl.POINTS), fillPolygon() paints a polygon
 // symbol's fills and hatches, and strokeLayers() lists the strokes to draw as
-// lines, bottom first.
+// lines, bottom first (fillLayers() the fills, for drawing them in a shader).
+//
+// Effects (effects.js: drop shadow, wave, donut and the project's own) are a
+// list beside the layers, symbol.effects; every function here applies them.
+// strokeLayers() and fillLayers() say what's left for the renderer to do:
+// offsetX / offsetY (px, up is +), wave and donut.
 
 /** Built-in shapes, in a 16 x 16 box */
 export const SHAPES = {
@@ -43,6 +48,8 @@ export const SHAPES = {
   cross: "M5.5 0.5H10.5V5.5H15.5V10.5H10.5V15.5H5.5V10.5H0.5V5.5H5.5Z",
 };
 const SHAPE_BOX = [0, 0, 16, 16];
+
+import { applyEffects, donutSteps, displaceLine } from "./effects.js";
 
 /** An icon's path and box: a built-in shape ("shape/circle") or one from the icons module */
 export function iconOf(id, icons = {}) {
@@ -189,6 +196,7 @@ const rgba = (hex, opacity = 1) => {
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255, Math.round(255 * Math.max(0, Math.min(1, opacity)))];
 };
 const on = (l) => l.enabled !== false;
+const kind = (l) => l.type ?? "marker";
 const markers = (symbol) => (symbol?.layers ?? []).filter((l) => (l.type ?? "marker") === "marker");
 
 /** The geometry a symbol is for: point (markers), line (strokes only) or polygon (has fills) */
@@ -214,23 +222,44 @@ function paint(layer, opts) {
   return { color: cc && color ? color : layer.color, opacity: (layer.opacity ?? 1) * op };
 }
 
+// A layer's effects summed up: its move, its first wave and its donut
+function fxOf(l) {
+  const out = { offsetX: 0, offsetY: 0, wave: null, donut: null };
+  for (const f of l.fx ?? []) {
+    if (f.op === "move") { out.offsetX += f.dx; out.offsetY += f.dy; }
+    if (f.op === "wave" && !out.wave && f.amplitude) out.wave = { amplitude: f.amplitude, period: f.period, seed: f.seed, shape: f.shape };
+    if (f.op === "donut") out.donut = { width: f.width, softness: f.softness };
+  }
+  return out;
+}
+
 /** How much a class's size scales the symbol: its largest marker becomes that size */
 export function symbolScale(symbol, size) {
   const max = Math.max(0, ...markers(symbol).filter(on).map((l) => l.size ?? 0));
   return size && max ? size / max : 1;
 }
 
-const cimStroke = (color, width, { cap = "Round", dash } = {}) => ({
-  type: "CIMSolidStroke", enable: true, color, width, capStyle: cap, joinStyle: "Round", miterLimit: 10,
-  ...(dash?.length ? { effects: [{ type: "CIMGeometricEffectDashes", dashTemplate: dash, lineDashEnding: "NoConstraint" }] } : {}),
+// A layer's effects as CIM geometric effects, in order (donut: one band's width)
+const cimFx = (fx = [], donutWidth) => fx.flatMap((f) => {
+  if (f.op === "move") return [{ type: "CIMGeometricEffectMove", offsetX: f.dx, offsetY: f.dy }];
+  if (f.op === "wave") return [{ type: "CIMGeometricEffectWave", amplitude: f.amplitude, period: f.period, seed: Math.round(f.seed), waveform: f.shape === "sine" ? "Sinus" : "Random" }];
+  if (f.op === "donut") return [{ type: "CIMGeometricEffectDonut", width: donutWidth ?? f.width, method: "Mitered", option: "Fast" }];
+  return [];
 });
+const cimStroke = (color, width, { cap = "Round", dash, fx } = {}) => {
+  const effects = [...cimFx(fx), ...(dash?.length ? [{ type: "CIMGeometricEffectDashes", dashTemplate: dash, lineDashEnding: "NoConstraint" }] : [])];
+  return {
+    type: "CIMSolidStroke", enable: true, color, width, capStyle: cap, joinStyle: "Round", miterLimit: 10,
+    ...(effects.length ? { effects } : {}),
+  };
+};
 const CAP = { round: "Round", butt: "Butt", square: "Square" };
 
 /** A layered symbol as an ArcGIS CIM symbol (the JSON a renderer or graphic takes) */
 export function toCIM(symbol, opts = {}) {
   const icons = opts.icons ?? {};
   const geometry = opts.geometry ?? symbolGeometry(symbol);
-  const layers = (symbol?.layers ?? []).filter(on);
+  const layers = applyEffects(symbol, geometry);
   let cim;
   if (geometry === "point") {
     const scale = symbolScale(symbol, opts.size);
@@ -246,7 +275,7 @@ export function toCIM(symbol, opts = {}) {
         return {
           type: "CIMVectorMarker", enable: true,
           size: (l.size ?? 12) * scale,
-          offsetX: (l.offsetX ?? 0) * scale, offsetY: (l.offsetY ?? 0) * scale,
+          offsetX: (l.offsetX ?? 0) * scale + (l.shiftX ?? 0), offsetY: (l.offsetY ?? 0) * scale + (l.shiftY ?? 0),
           rotation: l.rotation ?? 0,
           anchorPoint: { x: 0, y: 0 }, anchorPointUnits: "Relative",
           frame: { xmin: x0, ymin: y0, xmax: x1, ymax: y1 },
@@ -262,18 +291,24 @@ export function toCIM(symbol, opts = {}) {
   } else {
     cim = {
       type: geometry === "line" ? "CIMLineSymbol" : "CIMPolygonSymbol",
-      symbolLayers: layers.map((l) => {
+      symbolLayers: layers.filter((l) => l.type === "fill" || l.type === "stroke").flatMap((l) => {
         const p = paint(l, opts);
         if (l.type === "fill") {
-          if (l.hatch) {
-            return {
-              type: "CIMHatchFill", enable: true, rotation: l.hatch.angle ?? 45, separation: l.hatch.spacing ?? 6,
-              lineSymbol: { type: "CIMLineSymbol", symbolLayers: [cimStroke(rgba(p.color, p.opacity), l.hatch.width ?? 1, { cap: "Butt" })] },
-            };
-          }
-          return { type: "CIMSolidFill", enable: true, color: rgba(p.color, p.opacity) };
+          // A soft donut: solid bands that fade it together (CIM can't fade an edge)
+          const donut = fxOf(l).donut;
+          const bands = donut ? donutSteps(donut.width, donut.softness) : [{ width: undefined, alpha: 1 }];
+          return bands.map((b) => {
+            const effects = cimFx(l.fx, b.width);
+            const fill = l.hatch
+              ? {
+                type: "CIMHatchFill", enable: true, rotation: l.hatch.angle ?? 45, separation: l.hatch.spacing ?? 6,
+                lineSymbol: { type: "CIMLineSymbol", symbolLayers: [cimStroke(rgba(p.color, p.opacity * b.alpha), l.hatch.width ?? 1, { cap: "Butt" })] },
+              }
+              : { type: "CIMSolidFill", enable: true, color: rgba(p.color, p.opacity * b.alpha) };
+            return effects.length ? { ...fill, effects } : fill;
+          });
         }
-        return cimStroke(rgba(p.color, p.opacity), l.width ?? 1, { cap: CAP[l.cap] ?? "Round", dash: l.dash });
+        return [cimStroke(rgba(p.color, p.opacity), l.width ?? 1, { cap: CAP[l.cap] ?? "Round", dash: l.dash, fx: l.fx })];
       }),
     };
   }
@@ -290,20 +325,20 @@ export function toSVG(symbol, opts = {}) {
   const icons = opts.icons ?? {};
   const box = opts.box ?? 24;
   const geometry = opts.geometry ?? symbolGeometry(symbol);
-  const layers = (symbol?.layers ?? []).filter(on);
+  const layers = applyEffects(symbol, geometry);
   const parts = [];
   if (geometry === "point") {
     const ms = layers.filter((l) => (l.type ?? "marker") === "marker");
     // Fit every marker (with its offset and stroke) into the box
     const ext = Math.max(1, ...ms.map((l) => ((l.size ?? 12) / 2) * (l.rotation % 90 ? Math.SQRT2 : 1)
-      + Math.max(Math.abs(l.offsetX ?? 0), Math.abs(l.offsetY ?? 0)) + (l.strokeWidth ?? 0) / 2));
+      + Math.max(Math.abs((l.offsetX ?? 0) + (l.shiftX ?? 0)), Math.abs((l.offsetY ?? 0) + (l.shiftY ?? 0))) + (l.strokeWidth ?? 0) / 2));
     const k = box / 2 / ext;
     for (const l of [...ms].reverse()) {
       const ic = iconOf(l.icon, icons) ?? iconOf("shape/circle");
       const p = paint(l, opts);
       const [x0, y0, x1, y1] = ic.box;
       const h = y1 - y0, s = ((l.size ?? 12) / h) * k;
-      const tx = box / 2 + (l.offsetX ?? 0) * k, ty = box / 2 - (l.offsetY ?? 0) * k;
+      const tx = box / 2 + ((l.offsetX ?? 0) + (l.shiftX ?? 0)) * k, ty = box / 2 - ((l.offsetY ?? 0) + (l.shiftY ?? 0)) * k;
       const sw = (l.strokeWidth ?? 0) > 0 && p.stroke ? (l.strokeWidth * k) / s : 0;
       parts.push(`<path d="${esc(ic.d)}" transform="translate(${tx} ${ty}) rotate(${-(l.rotation ?? 0)}) scale(${s}) translate(${-(x0 + x1) / 2} ${-(y0 + y1) / 2})"`
         + ` fill="${p.fill ? esc(p.fill) : "none"}" fill-opacity="${p.fillOpacity}" fill-rule="${ic.rule ?? "nonzero"}"`
@@ -313,18 +348,41 @@ export function toSVG(symbol, opts = {}) {
     const shape = geometry === "line" ? `M${box * 0.1} ${box * 0.72} C${box * 0.4} ${box * 0.72} ${box * 0.6} ${box * 0.28} ${box * 0.9} ${box * 0.28}`
       : `M${box * 0.1} ${box * 0.1}H${box * 0.9}V${box * 0.9}H${box * 0.1}Z`;
     let defs = "";
+    const uid = Math.random().toString(36).slice(2, 7);
+    // The preview's line as points (y down), for waves
+    const linePts = () => {
+      const [x0, y0, x1, y1, x2, y2, x3, y3] = [0.1, 0.72, 0.4, 0.72, 0.6, 0.28, 0.9, 0.28].map((v) => v * box);
+      return Array.from({ length: 41 }, (_, i) => {
+        const t = i / 40, u = 1 - t;
+        return [u * u * u * x0 + 3 * u * u * t * x1 + 3 * u * t * t * x2 + t * t * t * x3, u * u * u * y0 + 3 * u * u * t * y1 + 3 * u * t * t * y2 + t * t * t * y3];
+      });
+    };
     for (const [n, l] of [...layers].reverse().entries()) {
       const p = paint(l, opts);
+      const f = fxOf(l);
+      const move = f.offsetX || f.offsetY ? ` transform="translate(${f.offsetX} ${-f.offsetY})"` : "";
       if (l.type === "fill") {
+        let fill = `${esc(p.color)}" fill-opacity="${p.opacity}`;
         if (l.hatch) {
-          const id = `h${n}${Math.random().toString(36).slice(2, 7)}`;
+          const id = `h${n}${uid}`;
           const sp = Math.max(2, l.hatch.spacing ?? 6) * 0.6;
           defs += `<pattern id="${id}" width="${sp}" height="${sp}" patternUnits="userSpaceOnUse" patternTransform="rotate(${-(l.hatch.angle ?? 45)})"><path d="M0 0H${sp}" stroke="${esc(p.color)}" stroke-opacity="${p.opacity}" stroke-width="${l.hatch.width ?? 1}"/></pattern>`;
-          parts.push(`<path d="${shape}" fill="url(#${id})"/>`);
-        } else parts.push(`<path d="${shape}" fill="${esc(p.color)}" fill-opacity="${p.opacity}"/>`);
+          fill = `url(#${id})`;
+        }
+        if (f.donut) {
+          // A band inside the outline: the outline stroked twice as wide, clipped to the shape, blurred inward
+          const w = Math.min(f.donut.width, box / 2), soft = f.donut.softness ?? 0;
+          defs += `<clipPath id="c${n}${uid}"><path d="${shape}"/></clipPath>`;
+          if (soft > 0) defs += `<filter id="b${n}${uid}" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="${(w * soft) / 3}"/></filter>`;
+          const stroke = l.hatch ? `url(#h${n}${uid})` : esc(p.color);
+          parts.push(`<g${move}><g clip-path="url(#c${n}${uid})"><path d="${shape}" fill="none" stroke="${stroke}" stroke-opacity="${l.hatch ? 1 : p.opacity}" stroke-width="${2 * w * (1 - soft / 2)}"${soft > 0 ? ` filter="url(#b${n}${uid})"` : ""}/></g></g>`);
+        } else parts.push(`<path d="${shape}" fill="${fill}"${move}/>`);
       } else {
-        parts.push(`<path d="${shape}" fill="none" stroke="${esc(p.color)}" stroke-opacity="${p.opacity}" stroke-width="${Math.min(l.width ?? 1, box / 3)}"`
-          + ` stroke-linecap="${l.cap ?? "round"}" stroke-linejoin="round"${l.dash?.length ? ` stroke-dasharray="${l.dash.join(" ")}"` : ""}/>`);
+        const d = f.wave && geometry === "line"
+          ? `M${displaceLine(linePts(), [{ op: "wave", ...f.wave }]).map(([x, y]) => `${x.toFixed(2)} ${y.toFixed(2)}`).join("L")}`
+          : shape;
+        parts.push(`<path d="${d}" fill="none" stroke="${esc(p.color)}" stroke-opacity="${p.opacity}" stroke-width="${Math.min(l.width ?? 1, box / 3)}"`
+          + ` stroke-linecap="${l.cap ?? "round"}" stroke-linejoin="round"${l.dash?.length ? ` stroke-dasharray="${l.dash.join(" ")}"` : ""}${move}/>`);
       }
     }
     if (defs) parts.unshift(`<defs>${defs}</defs>`);
@@ -337,8 +395,8 @@ export function toSVG(symbol, opts = {}) {
 /** Half the width a point symbol covers at a size, in px (offsets, rotation and strokes included) */
 export function markerExtent(symbol, size) {
   const sc = symbolScale(symbol, size);
-  return Math.max(0.5, ...markers(symbol).filter(on).map((l) => ((l.size ?? 12) * sc / 2) * (l.rotation % 90 ? Math.SQRT2 : 1)
-    + Math.max(Math.abs(l.offsetX ?? 0), Math.abs(l.offsetY ?? 0)) * sc + (l.strokeWidth ?? 0) / 2));
+  return Math.max(0.5, ...applyEffects(symbol, "point").filter((l) => kind(l) === "marker").map((l) => ((l.size ?? 12) * sc / 2) * (l.rotation % 90 ? Math.SQRT2 : 1)
+    + Math.max(Math.abs((l.offsetX ?? 0) * sc + (l.shiftX ?? 0)), Math.abs((l.offsetY ?? 0) * sc + (l.shiftY ?? 0))) + (l.strokeWidth ?? 0) / 2));
 }
 
 /**
@@ -347,14 +405,14 @@ export function markerExtent(symbol, size) {
  */
 export function drawMarkers(ctx, symbol, opts = {}) {
   const sc = symbolScale(symbol, opts.size);
-  for (const l of markers(symbol).filter(on).reverse()) {
+  for (const l of applyEffects(symbol, "point").filter((x) => kind(x) === "marker").reverse()) {
     const ic = iconOf(l.icon, opts.icons ?? {}) ?? iconOf("shape/circle");
     const p = paint(l, opts);
     const [x0, y0, x1, y1] = ic.box;
     const s = ((l.size ?? 12) * sc) / (y1 - y0);
     const path = new Path2D(ic.d);
     ctx.save();
-    ctx.translate((l.offsetX ?? 0) * sc, -(l.offsetY ?? 0) * sc);
+    ctx.translate((l.offsetX ?? 0) * sc + (l.shiftX ?? 0), -((l.offsetY ?? 0) * sc + (l.shiftY ?? 0)));
     ctx.rotate((-(l.rotation ?? 0) * Math.PI) / 180);
     ctx.scale(s, s);
     ctx.translate(-(x0 + x1) / 2, -(y0 + y1) / 2);
@@ -383,11 +441,22 @@ export function drawMarkers(ctx, symbol, opts = {}) {
  */
 export function fillPolygon(ctx, path, symbol, opts = {}) {
   const k = opts.scale ?? 1;
-  for (const l of (symbol?.layers ?? []).filter((x) => on(x) && x.type === "fill").reverse()) {
+  for (const l of applyEffects(symbol, "polygon").filter((x) => x.type === "fill").reverse()) {
     const p = paint(l, opts);
+    const f = fxOf(l);
     ctx.save();
     ctx.globalAlpha = p.opacity;
-    if (!l.hatch) {
+    if (f.offsetX || f.offsetY) ctx.translate(f.offsetX * k, -f.offsetY * k);
+    if (f.donut) {
+      // A band inside the outline: the outline stroked twice as wide, clipped to the shape, blurred inward
+      const soft = f.donut.softness ?? 0;
+      ctx.clip(path);
+      ctx.strokeStyle = p.color;
+      ctx.lineJoin = "round";
+      ctx.lineWidth = 2 * f.donut.width * (1 - soft / 2) * k;
+      if (soft > 0) ctx.filter = `blur(${(f.donut.width * soft * k) / 3}px)`;
+      ctx.stroke(path);
+    } else if (!l.hatch) {
       ctx.fillStyle = p.color;
       ctx.fill(path);
     } else {
@@ -409,10 +478,30 @@ export function fillPolygon(ctx, path, symbol, opts = {}) {
   ctx.globalAlpha = 1;
 }
 
-/** A line or polygon symbol's strokes, bottom first, with the class colour applied: [{ color, opacity, width, dash, cap }] */
+/**
+ * A line or polygon symbol's strokes, bottom first, with the class colour and
+ * effects applied: [{ color, opacity, width, dash, cap, offsetX, offsetY, wave, fx }].
+ * offsetX / offsetY: px to move it (up is +); wave: { amplitude, period, seed, shape } or null
+ * (see effects.js: waveAt, WAVE_GLSL, displaceLine); fx: every effect, in order.
+ * opts.geometry: "polygon" for a polygon symbol's outlines (default "line").
+ */
 export function strokeLayers(symbol, opts = {}) {
-  return (symbol?.layers ?? []).filter((l) => on(l) && l.type === "stroke").reverse().map((l) => {
+  return applyEffects(symbol, opts.geometry ?? "line").filter((l) => l.type === "stroke").reverse().map((l) => {
     const p = paint(l, opts);
-    return { color: p.color, opacity: p.opacity, width: l.width ?? 1, dash: l.dash ?? null, cap: l.cap ?? "round" };
+    const f = fxOf(l);
+    return { color: p.color, opacity: p.opacity, width: l.width ?? 1, dash: l.dash ?? null, cap: l.cap ?? "round", offsetX: f.offsetX, offsetY: f.offsetY, wave: f.wave, fx: l.fx ?? [] };
+  });
+}
+
+/**
+ * A polygon symbol's fills, bottom first, with the class colour and effects
+ * applied: [{ color, opacity, hatch, offsetX, offsetY, donut }]. donut: { width, softness } or
+ * null: draw only a band that wide inside the outline, faded inward over softness (0–1) of it.
+ */
+export function fillLayers(symbol, opts = {}) {
+  return applyEffects(symbol, "polygon").filter((l) => l.type === "fill").reverse().map((l) => {
+    const p = paint(l, opts);
+    const f = fxOf(l);
+    return { color: p.color, opacity: p.opacity, hatch: l.hatch ?? null, offsetX: f.offsetX, offsetY: f.offsetY, donut: f.donut };
   });
 }

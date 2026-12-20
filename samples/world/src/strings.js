@@ -14,11 +14,14 @@ export const STRINGS = {
   legend: {
     relief: "Relief",
     countries: "Countries",
+    graticule: "Graticule",
     states: "States and provinces",
     borders: "Borders",
     roads: "Roads",
     cities: "Cities",
     classes: {
+      meridians: "Meridians",
+      parallels: "Parallels",
       c1: "Colour 1",
       c2: "Colour 2",
       c3: "Colour 3",

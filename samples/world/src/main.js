@@ -8,8 +8,12 @@ import { forward, inverse } from "./projection.js";
 import { createRenderer, MAX_STROKES, MAX_FILLS, FILL_TEXELS, POINT_TEXELS } from "./renderer.js";
 import { createView } from "./view.js";
 import { rgb } from "./gl.js";
-import { drawMarkers, markerExtent, strokeLayers, toSVG } from "./symbol.js";
+import { drawMarkers, markerExtent, strokeLayers, fillLayers, toSVG } from "./symbol.js";
+import { registerEffects } from "./effects.js";
 import { ICONS } from "./icons.js";
+import { EFFECTS } from "./symbol-effects.js";
+
+registerEffects(EFFECTS);   // the effects made in the dev editor
 
 const BASE = `${import.meta.env.BASE_URL}data/`;
 const get = (path) => path.split(".").reduce((o, k) => o?.[k], STRINGS);
@@ -24,6 +28,58 @@ for (const el of document.querySelectorAll("[data-copy-label]")) {
 }
 
 // ---------------------------------------------------------------- data
+
+// Each vertex's normal (unit, across the line), for waves; 0 at line breaks
+function normals(pos) {
+  const n = pos.length / 2, out = new Float32Array(n * 2 + 2);
+  const ok = (i) => i >= 0 && i < n && pos[i * 2] < 100;
+  for (let i = 0; i < n; i++) {
+    if (!ok(i)) continue;
+    const a = ok(i - 1) ? i - 1 : i, b = ok(i + 1) ? i + 1 : i;
+    const dx = pos[b * 2] - pos[a * 2], dy = pos[b * 2 + 1] - pos[a * 2 + 1];
+    const len = Math.hypot(dx, dy);
+    if (len > 0) { out[i * 2] = -dy / len; out[i * 2 + 1] = dx / len; }
+  }
+  return out;
+}
+// Distance along each line from its start (projected units), for dashes and waves
+function distances(pos) {
+  const n = pos.length / 2, dist = new Float32Array(n + 1);
+  for (let i = 1; i < n; i++) {
+    const ax = pos[i * 2 - 2], ay = pos[i * 2 - 1], bx = pos[i * 2], by = pos[i * 2 + 1];
+    dist[i] = ax > 100 || bx > 100 ? 0 : dist[i - 1] + Math.hypot(bx - ax, by - ay);
+  }
+  return dist;
+}
+
+// The graticule: meridians and parallels every STEP degrees, as a line layer
+const GRATICULE_STEP = 15;    // degrees
+const GRATICULE_DETAIL = 0.5; // degrees between vertices
+function makeGraticule() {
+  const lines = [];   // [class, [[x, y], ...]]
+  for (let lon = -180 + GRATICULE_STEP; lon < 180; lon += GRATICULE_STEP) {
+    const pts = [];
+    for (let lat = -90; lat <= 90 + 1e-9; lat += GRATICULE_DETAIL) pts.push(forward(lon, lat));
+    lines.push(["meridians", pts]);
+  }
+  for (let lat = -90 + GRATICULE_STEP; lat < 90; lat += GRATICULE_STEP) {
+    const pts = [];
+    for (let lon = -180; lon <= 180 + 1e-9; lon += GRATICULE_DETAIL) pts.push(forward(lon, lat));
+    lines.push(["parallels", pts]);
+  }
+  const count = lines.reduce((a, [, p]) => a + p.length + 1, 0);
+  const pos = new Float32Array(count * 2), fid = new Uint16Array(count);
+  let v = 0;
+  lines.forEach(([, pts], f) => {
+    for (const [x, y] of pts) { pos[v * 2] = x; pos[v * 2 + 1] = y; fid[v++] = f; }
+    pos[v * 2] = pos[v * 2 + 1] = 1e9; fid[v++] = f;   // a break
+  });
+  return {
+    kind: "line", vertices: count, features: lines.length, pos, fid,
+    attrs: { c: lines.map(([c]) => c) }, idx: null,
+    dist: distances(pos), nrm: normals(pos), classCount: CONFIG.graticule.classes.length,
+  };
+}
 
 async function loadWorld() {
   const json = (url) => fetch(url).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`${url}: ${r.status}`))));
@@ -42,17 +98,13 @@ async function loadWorld() {
     if (info.kind === "line") {
       // Line breaks are NaN in the file: a far-off number the shader can test for
       for (let i = 0; i < pos.length; i++) if (pos[i] !== pos[i]) pos[i] = 1e9;
-      // Distance along each line from its start (projected units), for dashes
-      const n = pos.length / 2, dist = new Float32Array(n + 1);
-      for (let i = 1; i < n; i++) {
-        const ax = pos[i * 2 - 2], ay = pos[i * 2 - 1], bx = pos[i * 2], by = pos[i * 2 + 1];
-        dist[i] = ax > 100 || bx > 100 ? 0 : dist[i - 1] + Math.hypot(bx - ax, by - ay);
-      }
-      layer.dist = dist;
+      layer.dist = distances(pos);
+      layer.nrm = normals(pos);
       layer.classCount = Math.max(1, CLASS_NODES[name]?.()?.classes.length ?? 1);
     }
     layers[name] = layer;
   }));
+  layers.graticule = makeGraticule();
   return { ...meta, relief, layers, base: BASE };
 }
 
@@ -60,14 +112,14 @@ async function loadWorld() {
 
 // The config node whose classes each line layer's features belong to
 const CLASS_NODES = {
-  states: () => CONFIG.states, borders: () => CONFIG.borders, roads: () => CONFIG.roads,
+  states: () => CONFIG.states, borders: () => CONFIG.borders, roads: () => CONFIG.roads, graticule: () => CONFIG.graticule,
   countryedges: () => CONFIG.countries, coastline: () => null,
 };
 const SPRITE_SCALE = 2;   // sprite px per css px, times the device pixel ratio
 const symbolOf = (s) => (s?.symbol?.layers?.length ? s.symbol : null);
 
 // Layers top to bottom, as in the legend
-const ORDER = ["cities", "roads", "borders", "states", "countries", "relief"];
+const ORDER = ["cities", "roads", "borders", "states", "countries", "graticule", "relief"];
 const shown = Object.fromEntries(ORDER.map((id) => [id, true]));
 const hidden = new Set();   // class config objects switched off
 
@@ -85,12 +137,13 @@ function perClass(node, props) {
 const popFactor = (pop) => Math.max(0, Math.min(1, (Math.log10(Math.max(pop, 1)) - 4) / 3));
 
 // A line layer's look: per class a stack of strokes, per feature its class and rank.
-// classes: [{ id, off, strokes: [{ color, opacity, width, dash }] }], bottom stroke first.
+// classes: [{ id, off, strokes: [{ color, opacity, width, dash, offsetX, offsetY, wave }] }], bottom stroke first.
 // Returns what picking needs: each feature's class, and each class's widest stroke (0: not drawn)
 function styleLines(L, attrs, classes) {
   const index = new Map(classes.map((c, i) => [c.id, i]));
   const width = new Float32Array(classes.length);
   let most = 0;
+  L.waved = [];
   classes.forEach((c, i) => {
     const st = c.off ? [] : c.strokes.slice(0, MAX_STROKES);
     L.cls.set(i, 0, st.length, c.off ? 1 : 0, 0, 0);
@@ -101,9 +154,12 @@ function styleLines(L, attrs, classes) {
       if (d.length % 2) d = [...d, ...d];
       d = d.slice(0, 4);
       const len = d.reduce((a, v) => a + v, 0);
-      L.cls.set(i, 1 + j * 3, r, g, b, s.opacity ?? 1);
-      L.cls.set(i, 2 + j * 3, s.width ?? 1, 0, len, 0);
-      L.cls.set(i, 3 + j * 3, d[0] ?? 0, d[1] ?? 0, d[2] ?? 0, d[3] ?? 0);
+      const w = s.wave;
+      L.cls.set(i, 1 + j * 4, r, g, b, s.opacity ?? 1);
+      L.cls.set(i, 2 + j * 4, s.width ?? 1, w?.seed ?? 0, len, w?.shape === "sine" ? 1 : 0);
+      L.cls.set(i, 3 + j * 4, d[0] ?? 0, d[1] ?? 0, d[2] ?? 0, d[3] ?? 0);
+      L.cls.set(i, 4 + j * 4, s.offsetX ?? 0, s.offsetY ?? 0, w?.amplitude ?? 0, w?.period ?? 1);
+      if (w?.amplitude) L.waved[j] = true;
       if ((s.opacity ?? 1) > 0) width[i] = Math.max(width[i], s.width ?? 1);
     });
     most = Math.max(most, st.length);
@@ -136,36 +192,45 @@ function styleLayers(r, world) {
     const node = CONFIG.countries;
     const k = perClass(node, ["color", "fillOpacity", "symbol"]);
     const { attrs } = world.layers.countries;
+    // Each class's fills once (effects applied): bottom first
+    const fillsOf = new Map([...k].map(([id, s]) => [id, symbolOf(s) ? fillLayers(s.symbol, { color: s.color }).slice(0, MAX_FILLS) : null]));
+    let donutMax = 0, shifted = false;
     for (let f = 0; f < attrs.c.length; f++) {
       const s = k.get(attrs.c[f]);
       for (let t = 0; t < FILL_TEXELS; t++) L.countries.feat.set(f, t, 0, 0, 0, 0);
       if (!s || s.off) continue;
-      const sym = symbolOf(s);
-      if (!sym) {
+      const fills = fillsOf.get(attrs.c[f]);
+      if (!fills) {
         const [cr, cg, cb] = rgb(s.color);
         L.countries.feat.set(f, 0, cr, cg, cb, s.fillOpacity);
         continue;
       }
-      const fills = sym.layers.filter((l) => l.enabled !== false && l.type === "fill").reverse().slice(0, MAX_FILLS);
-      L.countries.feat.set(f, 1, fills.length, 0, 0, 0);
+      // Fills a shadow moved: drawn shifted, in a pass of their own (the first one's shift for all)
+      const moved = fills.find((l) => l.offsetX || l.offsetY);
+      L.countries.feat.set(f, 1, fills.length, moved?.offsetX ?? 0, moved?.offsetY ?? 0, 0);
       fills.forEach((l, j) => {
-        const [cr, cg, cb] = rgb(l.classColor && s.color ? s.color : (l.color ?? "#888888"));
+        const [cr, cg, cb] = rgb(l.color ?? "#888888");
         const h = l.hatch;
-        L.countries.feat.set(f, 2 + j * 2, cr, cg, cb, l.opacity ?? 1);
-        L.countries.feat.set(f, 3 + j * 2, h ? 1 : 0, ((h?.angle ?? 45) * Math.PI) / 180, h?.spacing ?? 6, h?.width ?? 1);
+        L.countries.feat.set(f, 2 + j * 3, cr, cg, cb, l.opacity ?? 1);
+        L.countries.feat.set(f, 3 + j * 3, h ? 1 : 0, ((h?.angle ?? 45) * Math.PI) / 180, h?.spacing ?? 6, h?.width ?? 1);
+        L.countries.feat.set(f, 4 + j * 3, l.donut ? 1 : 0, l.donut?.width ?? 0, l.donut?.softness ?? 0, l.offsetX || l.offsetY ? 1 : 0);
+        if (l.donut) donutMax = Math.max(donutMax, l.donut.width);
+        if (l.offsetX || l.offsetY) shifted = true;
       });
     }
     L.countries.feat.upload();
+    L.countries.donutMax = donutMax;
+    L.countries.shifted = shifted;
     lineInfo.countryedges = styleLines(L.countryedges, world.layers.countryedges.attrs, node.classes.map((c) => {
       const s = k.get(c.id);
-      return { id: c.id, off: s.off, strokes: symbolOf(s) ? strokeLayers(s.symbol, { color: s.color }) : [] };
+      return { id: c.id, off: s.off, strokes: symbolOf(s) ? strokeLayers(s.symbol, { color: s.color, geometry: "polygon" }) : [] };
     }));
     styleLines(L.coastline, world.layers.coastline.attrs, [{
       id: "coast", off: false,
       strokes: [{ color: node.outlineColor, opacity: node.outlineOpacity, width: node.outlineWidth }],
     }]);
   }
-  for (const id of ["states", "borders", "roads"]) {
+  for (const id of ["graticule", "states", "borders", "roads"]) {
     const node = CONFIG[id];
     const k = perClass(node, ["color", "width", "opacity", "symbol"]);
     lineInfo[id] = styleLines(L[id], world.layers[id].attrs, node.classes.map((c) => {
@@ -262,7 +327,7 @@ function startView() {
 // ---------------------------------------------------------------- legend
 
 const legend = document.getElementById("legend");
-const GEOMETRY = { cities: "point", roads: "line", borders: "line", states: "line", countries: "polygon" };
+const GEOMETRY = { cities: "point", roads: "line", borders: "line", states: "line", countries: "polygon", graticule: "line" };
 function swatch(id) {
   const el = document.createElement("span");
   el.className = `swatch swatch-${id}`;
@@ -329,7 +394,7 @@ function pick(e) {
     }
     if (best >= 0) return found("cities", best);
   }
-  for (const id of ["roads", "borders", "states"]) {
+  for (const id of ["roads", "borders", "states", "graticule"]) {
     if (!shown[id]) continue;
     const g = gateOf(CONFIG[id], zoom);
     if (g.fade <= 0) continue;
@@ -457,6 +522,12 @@ function register() {
         lineLayer("roads", ["rankAtMinZoom", "ranksPerZoom"]),
         lineLayer("borders"),
         lineLayer("states"),
+        {
+          id: "graticule", label: STRINGS.legend.graticule, geometry: "line", node: CONFIG.graticule, visible: visible("graticule"),
+          props: lineProps,
+          own: ["symbol", "color", "width", "opacity"],
+          children: classes(["symbol", "color", "width", "opacity"]),
+        },
         {
           id: "countries", label: STRINGS.legend.countries, geometry: "polygon", node: CONFIG.countries, visible: visible("countries"),
           props: {

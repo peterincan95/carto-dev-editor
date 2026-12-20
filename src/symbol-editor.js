@@ -3,6 +3,8 @@
 // drag a row (or use its arrows) to reorder. Any layer can take the class's
 // colour ("class colour"), so each class draws the same symbol in its own
 // colour. A level with no symbol starts from the simple one it draws. Edits show live and each finished change is one undo step.
+// A symbol's effects are kept with it (they show in its previews), but are
+// edited in Symbology's Effects section, not here.
 import { h, icon, iconButton } from "./ui.js";
 import { control } from "./config.js";
 import { toSVG, iconOf, symbolGeometry } from "./shared/symbol.js";
@@ -146,11 +148,12 @@ export function openSymbolEditor(ui, ctx, { onClose } = {}) {
   function layerRow(l, i) {
     const name = l.type === "stroke" ? `Stroke${l.dash ? ` (${dashName(l.dash)})` : ""}` : l.type === "fill" ? (l.hatch ? "Hatch fill" : "Fill") : humanize(l.icon ?? "shape/circle");
     const cc = l.classColor ? (l.type ? "class colour" : `class colour: ${l.classColor}`) : null;
+    const pick = () => { selected = i; render(); };
     const row = h("div", {
       class: "ed-symlayer", role: "option", "aria-selected": String(i === selected), draggable: "true", tabindex: "0",
       "data-off": l.enabled === false || null,
-      onclick: (e) => { if (!e.target.closest("button")) { selected = i; render(); } },
-      onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); selected = i; render(); } },
+      onclick: (e) => { if (!e.target.closest("button")) pick(); },
+      onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(); } },
     },
     h("span", { class: "ed-symlayer-grip", "aria-hidden": "true" }, icon("grip", 12)),
     layerPreview(l),

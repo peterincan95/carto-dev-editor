@@ -9,6 +9,7 @@
 //     fonts:  { dir: "src/fonts", sheet: "src/fonts.css" },   // optional: where installed Google Fonts go (these are the defaults)
 //     claude: { model: "sonnet" },  // optional: options for the AI requests (command, model, effort)
 //     icons:  "src/icons.js",       // optional: where icons used by symbols are copied (Symbology's symbol editor)
+//     effects: "src/symbol-effects.js",  // optional: where effects made with "Create new effect" are kept
 //   })]
 //
 // It does four things:
@@ -34,6 +35,7 @@ import { createClaude } from "./claude.js";
 import { createAi } from "./ai.js";
 import { createPrefs } from "./prefs.js";
 import { createIcons } from "./icons.js";
+import { createEffects } from "./effects.js";
 
 const PKG = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const VIRTUAL = "virtual:carto-dev-editor";
@@ -98,11 +100,13 @@ export default function devEditor(options = {}) {
         `import { startEditor } from ${JSON.stringify(slash(path.join(PKG, "src/index.js")))};`,
         ...[...copy, ...config].map(imp),
         ...(opts.icons ? [imp({ f: slash(opts.icons), name: "icons" })] : []),
+        ...(opts.effects ? [imp({ f: slash(opts.effects), name: "effects" })] : []),
         "startEditor({",
         `  copy: ${list(copy)},`,
         `  config: ${list(config)},`,
         `  css: ${JSON.stringify(opts.css.map(slash))},`,
         ...(opts.icons ? [`  icons: { file: ${JSON.stringify(slash(opts.icons))}, module: icons },`] : []),
+        ...(opts.effects ? [`  effects: { file: ${JSON.stringify(slash(opts.effects))}, module: effects },`] : []),
         "});",
       ].join("\n");
     },
@@ -128,7 +132,13 @@ export default function devEditor(options = {}) {
         icons.ensureModule();
         Object.assign(handlers, icons);
       }
-      Object.assign(handlers, createAi({ claude: createClaude({ root, ...(opts.claude ?? {}) }), css: opts.css, root, icons }));
+      let effects = null;
+      if (opts.effects) {
+        effects = createEffects({ root, file: opts.effects, onWrite: remember });
+        effects.ensureModule();
+        Object.assign(handlers, effects);
+      }
+      Object.assign(handlers, createAi({ claude: createClaude({ root, ...(opts.claude ?? {}) }), css: opts.css, root, icons, effects }));
       server.middlewares.use(ROUTE, (req, res) => {
         const name = req.url.replace(/^\//, "").split("?")[0];
         const send = (status, data) => {

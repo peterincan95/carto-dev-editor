@@ -31,6 +31,7 @@ export default defineConfig({
       // fonts: { dir: "src/fonts", sheet: "src/fonts.css" },   // where installed Google Fonts go (these are the defaults)
       // claude: { model: "sonnet", effort: "low" },   // options for the AI requests (default: Claude Code's own settings)
       // icons: "src/icons.js",   // where the symbol editor copies the icons symbols use (ArcGIS layered symbols)
+      // effects: "src/symbol-effects.js",   // where effects made with Create new effect are kept
     }),
   ],
 });
@@ -50,6 +51,10 @@ That's all Copy, Style and Global settings need. The AI features (Ask Claude in 
 - **Draw layered symbols, on every layer.** Set the plugin's `icons` option, copy `src/shared/symbol.js` into the app, and give each layer entry a prop of type `symbol` (listed in `own` at each level, like any prop). Without it, Symbology has no symbol builder or icon libraries for that layer. Keep the simple symbol as the fallback for levels with no symbol, and show symbols in a legend with `toSVG(...)`. `samples/world/src/renderer.js` does all three geometries in raw WebGL2: a sprite atlas for markers, one pass per stroke with dashes, fills and hatches in the fill shader.
   - *ArcGIS:* draw a class with `toCIM(effective(chain, "symbol"), { color, size, opacity, icons: ICONS })`, importing `ICONS` from the icons module.
   - *WebGL:* paint point symbols into a sprite with `drawMarkers(ctx, symbol, { color, size, icons })` (`markerExtent()` gives its size), polygon fills and hatches into a texture with `fillPolygon(ctx, path, symbol, { color })`, and draw `strokeLayers(symbol, { color })` as stacked lines, bottom first. `samples/webgl/src/main.js` does all three.
+- **Draw symbol effects.** Copy `src/shared/effects.js` beside `symbol.js` (it imports it), set the plugin's `effects` option (`"src/symbol-effects.js"`), and register that module once at startup: `registerEffects(EFFECTS)`. ArcGIS and canvas drawing need nothing more: `toCIM`, `toSVG`, `drawMarkers` and `fillPolygon` apply effects themselves (shadows, waves, donuts as CIM geometric effects; a soft donut as stacked bands). A renderer of its own draws what `strokeLayers()` and `fillLayers()` leave to it:
+  - a stroke's `offsetX` / `offsetY` (screen px, up is +: shadows) and `wave` (`{ amplitude, period, seed, shape }`, screen px along the line: `WAVE_GLSL` in a shader, or `displaceLine()` on the CPU);
+  - a fill's `offsetX` / `offsetY` and `donut` (`{ width, softness }`: only a band that wide inside the outline, fading inward over `softness` of it; the paler inside is a fill of its own).
+  `samples/world/src/renderer.js` does both in WebGL2 (waves cut each segment into pieces in the vertex shader; donuts read a distance field drawn from the country edges); `samples/webgl/src/main.js` moves its three.js lines on the CPU.
 - **Say what each layer draws:** `geometry: "point" | "line" | "polygon"` on a layer entry (ArcGIS layers are read from the layer), so the tree shows the right swatches.
 - **Draw continuous data with the colour ramps.** Copy `src/shared/ramp.js` and `src/shared/colormaps.js` into the app (no dependencies) and keep each ramp in config as `colormap: "scm/lajolla", reverseColormap: false`, plus `rampMin`, `rampMax` and `scale` (linear, log, sqrt or custom) for a continuous layer; give the scale prop `{ type: "scale" }` so a custom scale gets the curve editor (the curve is kept in a `curve` key beside it, and `position()`, `valueAt()` and `rampStops()` follow it, so drawing code needs nothing new). Draw with `rampAt(cfg.colormap, position(value, cfg), cfg.reverseColormap)`, `rampStops(cfg)` (ArcGIS colour visual variables) or `rampBytes()` (a WebGL lookup texture). A custom gradient goes in the same `colormap` key as its stops (`[[0, "#0b1d3a"], [0.6, "#3fa7a0"], [1, "#f4e9c1"]]`), and every function in `ramp.js` takes either, so drawing code needs nothing new for it either. Discrete classes need nothing new: Symbology writes their colours.
 - **Set class ranges as breaks.** For classes defined by value ranges, give the level above them a prop of type `breaks` (`{ type: "breaks", min: 0, max: 100, step: 1, unit: "%" }`, listed in its `own`; `keys: ["from", "to"]` if the classes don't use `min` and `max`), and don't list `min` and `max` on the classes. Build class labels from the ranges (a template in the copy module), so the legend follows the breaks.
@@ -114,6 +119,7 @@ Drag a panel by its header to move it, or by any edge or corner to resize it: ea
 - Rules that only apply in a state (`:hover`, `:focus`, `::before`...) or in a media query that isn't on right now are included and tagged.
 - **Inherited** (collapsed) lists rules on the element's parents that set inherited properties (colour, font, line height...). Open one to edit it.
 - Click a `--variable` under a rule to see where it's defined and edit its value there, in the same boxes.
+- **:root** (beside the hint, like Copy's All copy) opens the rules for the page's root element: `:root`, `html` and any other that matches it, where the variables usually live.
 - **Fonts.** A `font-family` (or a `--*font*` variable) has a dropdown that opens the font picker, showing the stack. Click a font to put it first, or × to drop it. Search the fonts already in the project, system fonts and all of Google Fonts (filter by category); click one to put it first or **+** to add it as a fallback. The page previews the change at once (Google Fonts are previewed from Google).
 - **Installing a Google Font** self-hosts it: choose weights and scripts, and the editor downloads the woff2 files into `src/fonts/<family>/`, writes their `@font-face` rules into `src/fonts.css`, and adds `@import "./fonts.css";` to the first stylesheet in `css`. Once installed, the app loads nothing from Google. Installing a family again replaces its files and rules. The Google Fonts list comes from fonts.google.com (no API key) and is cached for a week in `node_modules/.cache`.
 - **+** in the header starts a new rule with a suggested selector. It's added at the end of the stylesheet when saved.
@@ -152,9 +158,14 @@ To update the ramps to the libraries' latest releases, run `npm run colormaps`: 
 - **Icons:** built-in shapes, [Calcite Point Symbols](https://developers.arcgis.com/calcite-design-system/icons/?library=Point%20Symbols) and [Pinhead](https://pinhead.ink/), each its own tab, listed by category or A–Z, with search, in a window of its own. **Uploaded** takes an SVG of your own (its shapes and transforms become one path, in one colour).
 - Choosing an icon copies it into the icons module (`src/icons.js`), so the app never fetches an icon. A library's index is downloaded the first time its tab opens and kept in `node_modules/.cache/carto-dev-editor/`. Nothing updates by itself: **Check for updates** fetches the library again and says what's new, changed or removed, and **Update N icons in use** brings changed icons in the project up to the new version.
 
+**Effects.** A symbol has a stack of effects, applied in order (`symbol.effects`, documented at the top of `src/shared/effects.js`). They're edited in the level's own settings, in an **Effects** section under the **Symbol** row; the symbol editor is only for the symbol's layers (its previews show the effects). **+ Effect** lists the ones for the layer's geometry: **Drop shadow** (any geometry: colour, opacity, offset), **Wave** (lines: period, amplitude, seed, random or sine) and **Donut** (polygons: a band inside the outline, its width, how softly it fades inward, and how pale the inside is), then the project's own. Sizes are screen px, so a wave keeps its size as the map zooms.
+
+- Each effect is a block of its own with its settings, the type's main ones first (a wave's period, amplitude and seed; a donut's width, softness and interior). The section and each block fold (remembered in this browser). Drag a block's header (or use its arrow) to reorder, the eye switches an effect off, × removes it. Each change is one undo step. On a level with no symbol of its own, adding an effect makes the symbol it draws its own.
+- **Create new effect** (the sparkle at the end of the menu) asks Claude for a new effect from a description. Claude builds it from primitives (copy, move, wave, donut, opacity) and picks which settings to expose and which matter most; the server checks it. It shows on the symbol at once: **Add** keeps it in the project's effects module (`src/symbol-effects.js`) for every symbol to use, **Discard** drops it. A look the primitives can't make (a blur, a texture, a hand-drawn line) gets no effect and a pointer to the project's Claude Code chat, where it can be written as code: a type with its own `expand()` in a module the app registers beside `EFFECTS`, and the drawing its renderer needs.
+
 **Class breaks.** Classes defined by ranges (canopy 0–25%, 25–50%, ...) get their ranges from the level above, as one list of breaks: a bar of the classes' colours with a handle on each break, and the breaks as number boxes. Moving a break moves the end of one class and the start of the next together, so the classes always meet and no value falls between them; each change is one undo step. The classes keep their own `min` and `max` in config (the app reads them as before) but no longer show them; a stored gap or overlap closes on the first edit.
 
-**Ask Claude.** On a level's panel, the sparkle opens Ask Claude, the same as in Style mode: write what should change (Ctrl+Enter sends). Claude gets that level and every level below it, with each property's type and range, and answers with new values. Each shows live on the map as a suggestion, with accept and reject (or Accept all / Reject all); accepting stages it as one undo step, and closing the panel rejects what's left. For symbols it may use the built-in shapes, the project's icons, and library icons whose names match words in the instruction; a library icon is copied into the project only when its suggestion is accepted. It can draw a continuous ramp's custom curve too (shown as a small drawing in the suggestion); accepting a curve switches the scale to custom. It picks built-in ramps, and makes a custom gradient only when asked for colours none of them has.
+**Ask Claude.** On a level's panel, the sparkle opens Ask Claude, the same as in Style mode: write what should change (Ctrl+Enter sends). Claude gets that level and every level below it, with each property's type and range, and answers with new values. Each shows live on the map as a suggestion, with accept and reject (or Accept all / Reject all); accepting stages it as one undo step, and closing the panel rejects what's left. For symbols it may use the built-in shapes, the project's icons, library icons whose names match words in the instruction, and the effect types there are (built-in and the project's); a library icon is copied into the project only when its suggestion is accepted. It can draw a continuous ramp's custom curve too (shown as a small drawing in the suggestion); accepting a curve switches the scale to custom. It picks built-in ramps, and makes a custom gradient only when asked for colours none of them has.
 
 **Other layers (live only).** Layers on an ArcGIS view that no entry covers are read from their renderers (unique values with or without groups, class breaks, simple) and listed under their own heading, with colour, opacity, size and outline controls. There's no config behind them, so their edits apply live but aren't staged or saved, and the next app redraw replaces them. **Copy renderer JSON** keeps a result. Clicking one of their features opens its class.
 
@@ -204,7 +215,7 @@ irm https://claude.ai/install.ps1 | iex
 
 Then run `claude` once in a new terminal to sign in (if PowerShell can't find it, the installer didn't add `~/.local/bin` to your PATH: run `& "$env:USERPROFILE\.local\bin\claude.exe"`). The dev server doesn't need a restart. The editor finds the native install in `~/.local/bin`; set `CARTO_DEV_EDITOR_CLAUDE` or the plugin's `claude.command` for another location. `claude: { model, effort }` picks the model and effort for these requests.
 
-What Claude is told for each request (the guidelines for these answers) is in `server/ai.js`. Its answers are checked there too: a rule it wasn't given, a body that would break out of its rule or a new rule outside the listed stylesheets is left out, and so is a symbology value for a level it wasn't given, a property that level doesn't list, a setting it wasn't given, or a value outside the property's type, range or options (a symbol is checked layer by layer, and may only use icons it was offered; a curve must run from 0 to 1 in order, and so must a custom gradient's stops). The editor lists what was left out. If any part of an Ask Claude instruction is outside what that editor may change (code, markup, text, data, other layers), Claude makes no edits at all, not even the parts it could do, and says what's outside; the server drops any edits that come with that answer, and the editor points you to where it can be done: another part of the editor (Copy, Style, Symbology or Global settings) when one can do all of it, otherwise the project's Claude Code chat.
+What Claude is told for each request (the guidelines for these answers) is in `server/ai.js`. Its answers are checked there too: a rule it wasn't given, a body that would break out of its rule or a new rule outside the listed stylesheets is left out, and so is a symbology value for a level it wasn't given, a property that level doesn't list, a setting it wasn't given, or a value outside the property's type, range or options (a symbol is checked layer by layer, and may only use icons it was offered and effects of known types, with settings in their ranges; a new effect type may only use the primitives, with settings of known types; a curve must run from 0 to 1 in order, and so must a custom gradient's stops). The editor lists what was left out. If any part of an Ask Claude instruction is outside what that editor may change (code, markup, text, data, other layers), Claude makes no edits at all, not even the parts it could do, and says what's outside; the server drops any edits that come with that answer, and the editor points you to where it can be done: another part of the editor (Copy, Style, Symbology or Global settings) when one can do all of it, otherwise the project's Claude Code chat.
 
 ### Saving safely
 
@@ -217,6 +228,7 @@ server/vite.js       Vite plugin: injects the editor, serves /__dev-editor/ requ
 server/handlers.js   applies a batch of edits to the listed files
 server/js-source.js  finds and rewrites values in JS source by path, keeping formatting and comments
 server/icons.js      the icon libraries (index, cache, updates) and the project's icons module
+server/effects.js    the project's effects module: effect types made with Create new effect
 server/prefs.js      the project's editor preferences (.dev-editor.json): which Global settings show
 server/ai.js         the AI requests (Ask Claude, Proofread): what Claude is told, the answer schemas, checks
 server/claude.js     runs Claude Code headless for them
@@ -239,6 +251,8 @@ src/gradient-editor.js  the stop editor for a custom gradient
 src/breaks.js        class breaks: read, move, check, and the breaks field
 src/shared/symbol.js layered symbols: shapes, SVG paths to CIM rings, toCIM and toSVG; apps copy this file
 src/symbol-editor.js the symbol editor window
+src/shared/effects.js symbol effects: built-in types, primitives, applying them, waves, checks for new types; apps copy this file
+src/effects-ui.js    effect fields, the add-effect menu, Create new effect
 src/symbology-ai.js  Ask Claude in Symbology mode: the request, live suggestions, accept and reject
 src/settings-ai.js   Ask Claude in Global settings: the same, for settings
 src/icon-picker.js   the icon picker (shapes, libraries, uploads)
@@ -272,10 +286,12 @@ samples/arcgis       ArcGIS sample: 2D map (index.html) and 3D scene (scene.html
                      elevation raster (MediaLayer canvas)
 samples/webgl        three.js sample: terrain as an elevation raster on a ramp texture, fat lines, point classes with
                      fill and outline opacity, polygon zones draped on the terrain, layered symbols (point sprites,
-                     painted fills and hatches, stacked dashed lines), continuous points, lighting
+                     painted fills and hatches, stacked dashed lines), effects (lines moved on the CPU), continuous
+                     points, lighting
 samples/world        WebGL2 sample on real data: Natural Earth 10m countries, coastline, borders, states, roads and
                      cities on Equal Earth, over tiled shaded relief; its own renderer (no library), per-feature
-                     looks in float textures, layered symbols on every layer, zoom-gated ranks, CPU picking
+                     looks in float textures, layered symbols on every layer, zoom-gated ranks, CPU picking; a
+                     generated graticule with a wave, countries with a soft donut (effects drawn in the shaders)
 scripts/build-world-data.py  projects Natural Earth to Equal Earth and tiles the relief for samples/world
 test/                node --test
 ```
@@ -323,3 +339,4 @@ npm test
 5. ~~Layered symbols, drawn by ArcGIS (CIM) and WebGL~~
 6. ~~Prompting Claude from the editor: proofread a block, request changes to one element~~
 7. ~~A Claude skill and CLAUDE.md rules for adding the editor to new projects and growing it with features~~
+8. ~~Symbol effects: drop shadow, wave, donut, and new effects made by Claude from primitives~~

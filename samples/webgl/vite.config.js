@@ -17,6 +17,7 @@ export default defineConfig({
       css: ["src/style.css"],
       config: ["src/config.js"],
       icons: "src/icons.js",
+      effects: "src/symbol-effects.js",
     }),
   ],
 });

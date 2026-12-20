@@ -42,6 +42,7 @@ import { styleMode } from "./modes/style.js";
 import { symbologyMode } from "./modes/symbology.js";
 import { settingsMode } from "./modes/settings.js";
 import { performanceMode } from "./modes/performance.js";
+import { useProjectEffects } from "./effects-ui.js";
 
 const MODES = [copyMode, styleMode, symbologyMode, settingsMode, performanceMode];
 const STORE = "carto-dev-editor:";
@@ -74,6 +75,8 @@ export function startEditor(options = {}) {
   if (started) return;
   started = true;
   const opts = { copy: [], css: [], config: [], ...options };
+  // The project's own symbol effects, for the editor's previews and fields
+  useProjectEffects({ options: opts });
 
   // The editor sits in the browser's top layer, above the app's own top-layer
   // UI (dialogs, popovers). The layer stacks in opening order, so the editor
@@ -476,7 +479,7 @@ export function startEditor(options = {}) {
     if (inEditor(e) && e.composedPath()[0]?.matches?.("input[type=color]")) return;
     e.preventDefault();   // the app's open <dialog> stays open
     // Inside a list or picker: Escape closes just that (it handles the key itself)
-    if (inEditor(e) && e.composedPath()[0]?.closest?.(".ed-rich-link, .ed-val-menu, .ed-prop-search, .ed-font-panel, .ed-ramp-panel, .ed-change-menu")) return;
+    if (inEditor(e) && e.composedPath()[0]?.closest?.(".ed-rich-link, .ed-val-menu, .ed-prop-search, .ed-font-panel, .ed-ramp-panel, .ed-change-menu, .ed-effect-ai")) return;
     if (ui.popup.isOpen()) ui.popup.cancel();
     else setMode(null);
   }, true);

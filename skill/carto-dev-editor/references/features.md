@@ -89,6 +89,17 @@ Decide this first for every value a feature adds, and err towards Symbology:
   before the layer ships: a `symbol` prop with no effect on the map is worse
   than none. `samples/webgl` (three.js) and `samples/world` (raw WebGL2) are
   worked examples.
+- Symbol effects, with layered symbols: the plugin's `effects` option with a
+  `symbol-effects.js` exporting `EFFECTS = {}`, the copied `effects.js`, and
+  `registerEffects(EFFECTS)` once at startup. ArcGIS and canvas drawing get
+  them from `toCIM` / `drawMarkers` / `fillPolygon`; a renderer of its own
+  must draw what `strokeLayers()` and `fillLayers()` return: each stroke's
+  `offsetX`/`offsetY` and `wave`, each fill's `offsetX`/`offsetY` and `donut`,
+  in screen px (`WAVE_GLSL` or `displaceLine()` for waves). When the user asks
+  for an effect, add it to the symbol's `effects` in config (built-in types:
+  `shadow`, `wave`, `donut`); for a new look, use Create new effect or write a
+  type from the primitives in `symbol-effects.js`. Only a look the primitives
+  can't make gets a code type (`expand()`) and renderer work.
 - The legend draws from the same resolved values (`toSVG` for symbols), so it
   follows edits.
 
@@ -105,8 +116,8 @@ user asks.
 - [ ] devDependency is `file:../carto-dev-editor` and resolves (a link in
       `node_modules`, not a copy).
 - [ ] The plugin loads only on `serve`; `copy`, `css` and `config` list files
-      that exist; `icons` is set, and every Symbology layer has a `symbol`
-      prop that the renderer draws.
+      that exist; `icons` and `effects` are set, every Symbology layer has a
+      `symbol` prop that the renderer draws, and its effects show on the map.
 - [ ] Registration is behind `import.meta.env.DEV` and uses only
       `symbology`, `settings` and `performance` (an older `"config"` or
       `"map"` key is read by nothing).

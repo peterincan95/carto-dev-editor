@@ -7,6 +7,10 @@ import { effective } from "./resolve.js";
 import { rampStops, rampBytes, rampCss, position } from "./ramp.js";
 import { toCIM, toSVG } from "./symbol.js";
 import { ICONS } from "./icons.js";
+import { registerEffects } from "./effects.js";
+import { EFFECTS } from "./symbol-effects.js";
+
+registerEffects(EFFECTS);   // the effects made in the dev editor
 
 export const DERIVE = { color: "lighten" };
 

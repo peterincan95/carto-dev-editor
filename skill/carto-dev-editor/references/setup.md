@@ -33,6 +33,7 @@ export default defineConfig(async ({ command }) => ({
           css: ["src/style.css"],
           config: ["src/config.js"],
           icons: "src/icons.js",   // layered symbols' icons (always: every layer gets a symbol prop)
+          effects: "src/symbol-effects.js",   // effect types made in the editor (with layered symbols)
         })]
       : []),
   ],
@@ -99,7 +100,7 @@ each came from:
 |---|---|
 | `resolve.js` | a symbol hierarchy (layer → group → class) |
 | `ramp.js`, `colormaps.js` | continuous colour ramps |
-| `symbol.js` | layered symbols |
+| `symbol.js`, `effects.js` | layered symbols and their effects (`registerEffects(EFFECTS)` at startup) |
 | `rich.js` | strings that hold rich text |
 
 ## 7. CI and the project's CLAUDE.md

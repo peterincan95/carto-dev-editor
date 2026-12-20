@@ -75,6 +75,14 @@
 //
 //   props: { symbol: { type: "symbol", replaces: ["outlineColor", "outlineWidth"] }, ... }
 //
+// A symbol's effects (src/shared/effects.js: drop shadow, wave, donut and the
+// project's own) have their own section under the Symbol row: + Effect adds
+// one of the types for the layer's geometry, or Create new effect asks Claude
+// for a new type. The section and each effect fold; an effect shows its
+// type's main settings first. Effects reorder (drag, or the arrow), switch
+// off and remove. Stored in the symbol's effects key; the app needs nothing
+// new: symbol.js draws them.
+//
 // Colour ramps (cmocean and Scientific colour maps, src/shared/ramp.js):
 // - A continuous layer lists a `colormap` prop ({ type: "colormap" }); it's
 //   stored as two keys, colormap and reverseColormap, and the app draws with
@@ -100,6 +108,8 @@ import { toSVG, SHAPES } from "../shared/symbol.js";
 import { createSymbologyAsk } from "../symbology-ai.js";
 import { breakKeys, readBreaks, breaksEdits, breaksControl } from "../breaks.js";
 import { openSymbolEditor } from "../symbol-editor.js";
+import { effectType, newEffect } from "../shared/effects.js";
+import { effectFields, effectLabel, openEffectMenu, createEffectPrompt, projectEffects } from "../effects-ui.js";
 import { createVisibility, switchOf } from "../visibility.js";
 
 const DERIVE_DEFAULT = { lighten: 0.25, scale: 1.25, offset: 1 };
@@ -313,6 +323,129 @@ export const symbologyMode = {
       return h("div", { class: "ed-symrow" }, box,
         h("span", { class: "ed-field-label ed-symrow-text" }, "Symbol"),
         h("button", { type: "button", class: "ed-btn", onclick: () => openSymbol(node) }, "Edit"));
+    }
+
+    // ---- a level's symbol effects: a folding section, one folding block per effect
+    let fxPrompt = null;   // Create new effect, while open: { key, el, close }
+    function effectsSection(node) {
+      const sp = symbolProp(node.layer);
+      if (!sp || !(node.desc.own ?? []).includes(sp)) return null;
+      const path = [...node.path, sp];
+      const key = `fx|${node.file}|${pathText(path)}`;
+      if (fxPrompt && fxPrompt.key !== key) { fxPrompt.close(); fxPrompt = null; }
+      const stored = () => structuredClone(cfg.get(node.file, path));
+      // The symbol an edit starts from: the level's own, or the one it draws
+      const base = () => structuredClone(cfg.get(node.file, path) ?? drawnSymbol(node) ?? { layers: [] });
+      const effects = drawnSymbol(node)?.effects ?? [];
+      const change = (label, fn) => {
+        const from = stored(), to = base();
+        to.effects = [...(to.effects ?? [])];
+        fn(to.effects);
+        if (!to.effects.length) delete to.effects;
+        cfg.commit(`${node.label} ${label}`, [{ file: node.file, path, from, to }]);
+      };
+      const move = (from, to) => change("reorder effects", (list) => {
+        list.splice(to, 0, list.splice(from, 1)[0]);
+        // Folds follow their effects
+        const was = effects.map((_, i) => folded.has(`${key}|${i}`));
+        was.splice(to, 0, was.splice(from, 1)[0]);
+        was.forEach((f, i) => (f ? folded.add(`${key}|${i}`) : folded.delete(`${key}|${i}`)));
+        localStorage.setItem(FOLD_KEY, JSON.stringify([...folded]));
+      });
+
+      function block(e, i) {
+        const t = effectType(e.type);
+        const fkey = `${key}|${i}`;
+        const open = !folded.has(fkey);
+        const off = e.enabled === false;
+        const head = h("div", { class: "ed-effect-head", draggable: "true" },
+          h("button", { type: "button", class: "ed-effect-fold", "aria-expanded": String(open), onclick: () => toggleFold(fkey) },
+            h("span", { class: "ed-fold" }, icon("next", 12)),
+            h("span", { class: "ed-effect-name" }, effectLabel(e)),
+            t ? null : h("span", { class: "ed-tag" }, "missing")),
+          iconButton("up", "Move up", () => i > 0 && move(i, i - 1), { disabled: i === 0 }),
+          iconButton(off ? "dot" : "eye", off ? "Switch on" : "Switch off",
+            () => change(`${off ? "switch on" : "switch off"} ${effectLabel(e).toLowerCase()}`, (list) => { const { enabled, ...rest } = list[i]; list[i] = off ? rest : { ...rest, enabled: false }; }),
+            { "aria-pressed": String(!off) }),
+          iconButton("x", "Remove effect", () => change(`remove ${effectLabel(e).toLowerCase()}`, (list) => { list.splice(i, 1); })));
+        head.addEventListener("dragstart", (ev) => { ev.dataTransfer.setData("text/x-symbol-effect", String(i)); ev.dataTransfer.effectAllowed = "move"; });
+        const el = h("section", { class: "ed-effect", "data-off": off || null }, head);
+        el.addEventListener("dragover", (ev) => { if (ev.dataTransfer.types.includes("text/x-symbol-effect")) { ev.preventDefault(); el.dataset.drop = ""; } });
+        el.addEventListener("dragleave", () => { delete el.dataset.drop; });
+        el.addEventListener("drop", (ev) => {
+          ev.preventDefault();
+          delete el.dataset.drop;
+          const from = Number(ev.dataTransfer.getData("text/x-symbol-effect"));
+          if (from !== i) move(from, i);
+        });
+        if (open && t) {
+          // Main settings first, then the rest
+          const keys = [...new Set([...(t.main ?? []), ...Object.keys(t.params ?? {})])];
+          let before = stored();
+          el.append(h("div", { class: "ed-effect-body" }, effectFields(e, {
+            keys,
+            get: () => drawnSymbol(node).effects[i],
+            set: (k, v) => {
+              const next = base();
+              next.effects[i] = { ...next.effects[i], [k]: v };
+              cfg.set(node.file, path, next);
+            },
+            live: () => cfg.refreshApp(),
+            done: (label) => {
+              const to = stored();
+              cfg.commit(`${node.label} ${label}`, [{ file: node.file, path, from: before, to }]);
+              before = structuredClone(to);
+            },
+          })));
+        }
+        return el;
+      }
+
+      function openCreate() {
+        fxPrompt?.close();
+        const was = stored();
+        const prompt = createEffectPrompt({
+          ui, geometry: geometryOf(node.layer), symbol: () => drawnSymbol(node),
+          // Claude's effect, shown on the map before it's added
+          preview: (id, effect) => {
+            const next = structuredClone(was ?? drawnSymbol(node) ?? { layers: [] });
+            next.effects = [...(next.effects ?? []), effect];
+            cfg.set(node.file, path, next);
+            cfg.refreshApp();
+          },
+          discard: () => { cfg.set(node.file, path, structuredClone(was)); cfg.refreshApp(); },
+          add: (id, effect) => {
+            cfg.set(node.file, path, structuredClone(was));
+            change(`add ${effectLabel(effect).toLowerCase()}`, (list) => { list.push(effect); });
+          },
+          close: () => { fxPrompt = null; render(); },
+        });
+        fxPrompt = { key, ...prompt };
+        render();
+      }
+      const add = h("button", { type: "button", class: "ed-btn", "aria-haspopup": "menu" }, icon("plus", 12), " Effect");
+      let menu = null;
+      add.addEventListener("click", () => {
+        if (menu) { menu.close(); menu = null; return; }
+        menu = openEffectMenu(ui, add, geometryOf(node.layer), {
+          onPick: (id) => {
+            menu = null;
+            const e = newEffect(id);
+            folded.delete(`${key}|${effects.length}`);
+            change(`add ${effectLabel(e).toLowerCase()}`, (list) => { list.push(e); });
+          },
+          onCreate: () => { menu = null; openCreate(); },
+          canCreate: !!projectEffects(ui),
+        });
+      });
+
+      const open = !folded.has(key);
+      return h("section", { class: "ed-childlist ed-effects" },
+        h("button", { type: "button", class: "ed-section-title ed-childlist-head", "aria-expanded": String(open), onclick: () => toggleFold(key) },
+          h("span", { class: "ed-fold" }, icon("next", 12)), effects.length ? `Effects (${effects.length})` : "Effects"),
+        open ? h("div", { class: "ed-rows" },
+          effects.map(block),
+          fxPrompt?.key === key ? fxPrompt.el : h("div", { class: "ed-actions-row" }, add)) : null);
     }
 
     // Groups in the layer tree folded away (remembered)
@@ -566,6 +699,7 @@ export const symbologyMode = {
             }))
           : null,
         symbolRow(node),
+        effectsSection(node),
         ...fields,
         autoRamp,
       ];

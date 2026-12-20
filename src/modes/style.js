@@ -18,7 +18,8 @@
 // fallback, and install a Google Font into the project, self-hosted (src/fonts.js).
 //
 // Click a custom property (under a rule, the --ink it uses) to see where it's
-// defined and edit its value there.
+// defined and edit its value there. The hint's :root button opens the rules
+// for the page's root element (:root and html), where the variables usually are.
 //
 // Ask Claude (the sparkle button): write what should change, and Claude
 // answers with edits to the rules shown (and the variables they use) or new
@@ -680,6 +681,7 @@ export const styleMode = {
     }
 
     return {
+      hintActions: () => [h("button", { type: "button", class: "ed-hint-action", onclick: () => { if (ui.popup.leave()) open(document.documentElement); } }, icon("code", 12), " :root")],
       hover(e) {
         const el = e.target;
         if (!(el instanceof Element) || el === document.body || el === document.documentElement) return ui.highlight.hide();

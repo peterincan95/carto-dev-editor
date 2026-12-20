@@ -4,21 +4,29 @@
 //
 // - Polygons: per feature, a plain fill, or a layered symbol's fills and
 //   hatches (up to MAX_FILLS), composited in the shader. Hatches are in
-//   screen space, like ArcGIS's.
+//   screen space, like ArcGIS's. Effects: a donut fill is a band inside the
+//   outline, read from a distance field (each pixel's distance to the nearest
+//   country edge or coastline, drawn first with MAX blending); fills moved by
+//   a shadow are drawn in a pass of their own, shifted.
 // - Lines: per feature its class and rank; per class a stack of strokes (a
 //   plain line, or a layered symbol's strokes, up to MAX_STROKES), each with
 //   colour, width and dashes. One pass per stroke, bottom first; a stencil
 //   keeps each pass's pixels from being drawn twice where segments overlap,
 //   so translucent lines stay even. Segments are quads with round ends.
+//   Effects: a stroke can be moved (shadows) and waved (WAVE_GLSL, in screen
+//   px along the line, so waves keep their size as the map zooms); a waved
+//   segment is cut into pieces short enough for the wave.
 // - Points: per feature fill, outline and size, drawn as circles, or a
 //   class's layered symbol from a sprite atlas, scaled to the feature's size.
 import { program, buffer, rgb, FeatureTexture, FETCH_GLSL } from "./gl.js";
 import { EDGE_GLSL } from "./projection.js";
+import { WAVE_GLSL } from "./effects.js";
 
-export const MAX_STROKES = 4;
-export const MAX_FILLS = 4;
-export const STROKE_TEXELS = 1 + 3 * MAX_STROKES;   // per line class
-export const FILL_TEXELS = 2 + 2 * MAX_FILLS;       // per polygon feature
+export const MAX_STROKES = 6;
+export const MAX_FILLS = 6;
+export const STROKE_TEXELS = 1 + 4 * MAX_STROKES;   // per line class
+export const FILL_TEXELS = 2 + 3 * MAX_FILLS;       // per polygon feature
+const PIECES = 16;   // most pieces a waved segment is cut into
 export const POINT_TEXELS = 4;                      // per point feature
 
 const VIEW_GLSL = `
@@ -90,37 +98,56 @@ void main() {
   o = u_multiply == 1 ? vec4(mix(vec3(1.0), c, u_opacity), 1.0) : vec4(c, u_opacity);
 }`;
 
-// texels per feature: 0 plain fill + opacity, 1 fill layer count; then per layer (bottom first) colour + opacity, hatch (on, angle, spacing, width)
+// texels per feature: 0 plain fill + opacity, 1 (fill layer count, shift x, y in css px, -); then per layer
+// (bottom first) colour + opacity, hatch (on, angle, spacing, width), donut (on, width css px, softness, shifted)
 const FILL_VS = `
 in vec2 a_pos;
 in uint a_fid;
 flat out uint v_fid;
+flat out vec2 v_shift;
 ${VIEW_GLSL}
+${FETCH_GLSL}
+uniform int u_pass;   // 0: the fills in place, 1: the shifted ones
+uniform float u_dpr;
 void main() {
   v_fid = a_fid;
-  gl_Position = clip(toPx(a_pos));
+  vec4 head = feat(a_fid, ${FILL_TEXELS}u, 1u);
+  v_shift = u_pass == 1 ? head.yz * u_dpr : vec2(0.0);
+  if (u_pass == 1 && head.x < 0.5) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  gl_Position = clip(toPx(a_pos) + v_shift);
 }`;
 const FILL_FS = `
 flat in uint v_fid;
+flat in vec2 v_shift;
 out vec4 o;
 ${FETCH_GLSL}
-uniform int u_multiply;
-uniform float u_dpr;
+uniform int u_multiply, u_pass;
+uniform float u_dpr, u_dmax;
+uniform sampler2D u_edge;   // 1 - distance to the nearest edge / u_dmax (css px)
+uniform vec2 u_size;
 vec4 over(vec4 s, vec4 d) {
   float a = s.a + d.a * (1.0 - s.a);
   return a > 0.0 ? vec4((s.rgb * s.a + d.rgb * d.a * (1.0 - s.a)) / a, a) : vec4(0.0);
 }
 void main() {
   const uint PER = ${FILL_TEXELS}u;
-  vec4 c = feat(v_fid, PER, 0u);
+  vec4 c = u_pass == 0 ? feat(v_fid, PER, 0u) : vec4(0.0);
   int n = int(feat(v_fid, PER, 1u).x);
   if (n > 0) {
     c = vec4(0.0);
     for (int j = 0; j < ${MAX_FILLS}; j++) {
       if (j >= n) break;
-      vec4 col = feat(v_fid, PER, 2u + uint(j) * 2u);
-      vec4 h = feat(v_fid, PER, 3u + uint(j) * 2u);
+      vec4 col = feat(v_fid, PER, 2u + uint(j) * 3u);
+      vec4 h = feat(v_fid, PER, 3u + uint(j) * 3u);
+      vec4 dn = feat(v_fid, PER, 4u + uint(j) * 3u);
+      if (int(dn.w) != u_pass) continue;
       float cover = 1.0;
+      if (dn.x > 0.5) {
+        // A band inside the outline: full to width x (1 - softness), then fading to none at width
+        float d = (1.0 - texture(u_edge, (gl_FragCoord.xy - v_shift) / u_size).r) * u_dmax;
+        float w = dn.y, inner = w * (1.0 - dn.z);
+        cover = d <= inner ? 1.0 : 1.0 - smoothstep(inner, max(w, inner + 0.75 / u_dpr), d);
+      }
       if (h.x > 0.5) {
         float sp = max(1.0, h.z * u_dpr);
         float v = dot(gl_FragCoord.xy, vec2(-sin(h.y), cos(h.y)));
@@ -130,14 +157,18 @@ void main() {
       c = over(vec4(col.rgb, col.a * cover), c);
     }
   }
-  if (c.a <= 0.0) discard;
+  if (c.a <= 0.001) discard;
   o = u_multiply == 1 ? vec4(mix(vec3(1.0), c.rgb, c.a), 1.0) : c;
 }`;
 
-// per feature: class, rank. per class: 0 stroke count, hidden; per stroke colour + opacity, (width, -, dash length, -), dash (on, off, on, off)
+// per feature: class, rank. per class: 0 stroke count, hidden; per stroke colour + opacity,
+// (width, wave seed, dash length, sine wave), dash (on, off, on, off), (shift x, y, wave amplitude, period) in css px.
+// u_mode 1: the distance field instead (1 - px to the segment / u_dmax), for donuts
 const LINE_VS = `
 in vec2 a_p0;
 in vec2 a_p1;
+in vec2 a_n0;
+in vec2 a_n1;
 in float a_d0;
 in float a_d1;
 in uint a_fid;
@@ -147,38 +178,78 @@ out vec4 v_color, v_dash;
 ${VIEW_GLSL}
 ${FETCH_GLSL}
 uniform highp sampler2D u_cls;
-uniform int u_stroke;
-uniform float u_dpr, u_maxRank, u_fade;
+uniform int u_stroke, u_mode, u_pieces;
+uniform float u_dpr, u_maxRank, u_fade, u_dmax;
+${WAVE_GLSL}
 vec4 cls(uint c, uint k) {
   uint i = c * ${STROKE_TEXELS}u + k;
   return texelFetch(u_cls, ivec2(int(i % 2048u), int(i / 2048u)), 0);
 }
 void main() {
+  if (abs(a_p0.x) > 100.0 || abs(a_p1.x) > 100.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  vec2 s0 = toPx(a_p0), s1 = toPx(a_p1);
+  float along0 = a_d0 * u_px / u_dpr, along1 = a_d1 * u_px / u_dpr;
+  if (u_mode == 1) {
+    // The distance field: each segment, as far out as the widest donut
+    float hw = u_dmax * u_dpr;
+    vec2 d = s1 - s0;
+    float len = length(d);
+    vec2 dir = len > 1e-6 ? d / len : vec2(1.0, 0.0);
+    vec2 n = vec2(-dir.y, dir.x);
+    int q = gl_VertexID % 6;
+    float along = (q == 1 || q == 2 || q == 4) ? 1.0 : 0.0;
+    float side = (q == 2 || q == 4 || q == 5) ? 1.0 : -1.0;
+    vec2 p = (along > 0.5 ? s1 + dir * hw : s0 - dir * hw) + n * side * hw;
+    v_p = p; v_a = s0; v_b = s1; v_hw = hw;
+    v_dashLen = 0.0;
+    gl_Position = gl_VertexID < 6 ? clip(p) : vec4(2.0, 2.0, 2.0, 1.0);
+    return;
+  }
   vec4 f = feat(a_fid, 1u, 0u);
   uint c = uint(f.x);
   vec4 head = cls(c, 0u);
-  if (abs(a_p0.x) > 100.0 || abs(a_p1.x) > 100.0 || float(u_stroke) >= head.x || head.y > 0.5 || f.y > u_maxRank) {
+  if (float(u_stroke) >= head.x || head.y > 0.5 || f.y > u_maxRank) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     return;
   }
-  uint k = 1u + uint(u_stroke) * 3u;
+  uint k = 1u + uint(u_stroke) * 4u;
   vec4 color = cls(c, k), shape = cls(c, k + 1u);
   v_dash = cls(c, k + 2u);
-  vec2 s0 = toPx(a_p0), s1 = toPx(a_p1);
+  vec4 fx = cls(c, k + 3u);
+  // A waved segment: this vertex's piece of it, each end moved across the line
+  int piece = gl_VertexID / 6;
+  float pieces = 1.0;
+  if (fx.z != 0.0) pieces = clamp(ceil(length(s1 - s0) / max(1.0, fx.w * u_dpr / 6.0)), 1.0, float(u_pieces));
+  if (float(piece) >= pieces) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  float t0 = float(piece) / pieces, t1 = float(piece + 1) / pieces;
+  vec2 m0 = mix(s0, s1, t0), m1 = mix(s0, s1, t1);
+  float b0 = mix(along0, along1, t0), b1 = mix(along0, along1, t1);
+  if (fx.z != 0.0) {
+    vec2 segN = normalize(vec2(-(s1 - s0).y, (s1 - s0).x) + 1e-9);
+    vec2 nn0 = mix(a_n0, a_n1, t0), nn1 = mix(a_n0, a_n1, t1);
+    nn0 = dot(nn0, nn0) > 1e-6 ? normalize(nn0) : segN;
+    nn1 = dot(nn1, nn1) > 1e-6 ? normalize(nn1) : segN;
+    m0 += nn0 * waveAt(b0, fx.z, fx.w, shape.y, shape.w) * u_dpr;
+    m1 += nn1 * waveAt(b1, fx.z, fx.w, shape.y, shape.w) * u_dpr;
+  }
+  m0 += fx.xy * u_dpr;
+  m1 += fx.xy * u_dpr;
+  s0 = m0; s1 = m1;
+  along0 = b0; along1 = b1;
   float hw = shape.x * u_dpr * 0.5;
   float r = max(hw, 0.5) + 1.0;
   vec2 d = s1 - s0;
   float len = length(d);
   vec2 dir = len > 1e-6 ? d / len : vec2(1.0, 0.0);
   vec2 n = vec2(-dir.y, dir.x);
-  int q = gl_VertexID;
+  int q = gl_VertexID % 6;
   float along = (q == 1 || q == 2 || q == 4) ? 1.0 : 0.0;
   float side = (q == 2 || q == 4 || q == 5) ? 1.0 : -1.0;
   vec2 p = (along > 0.5 ? s1 + dir * r : s0 - dir * r) + n * side * r;
   v_p = p; v_a = s0; v_b = s1; v_hw = hw;
   // Distance along the line, in css px (dashes are in symbol px)
-  v_along0 = a_d0 * u_px / u_dpr;
-  v_seg = (a_d1 - a_d0) * u_px / u_dpr;
+  v_along0 = along0;
+  v_seg = along1 - along0;
   v_dashLen = shape.z;
   v_color = vec4(color.rgb, color.a * u_fade);
   gl_Position = clip(p);
@@ -188,9 +259,16 @@ in vec2 v_p, v_a, v_b;
 in float v_hw, v_along0, v_seg, v_dashLen;
 in vec4 v_color, v_dash;
 out vec4 o;
+uniform int u_mode;
 void main() {
   vec2 ab = v_b - v_a;
   float t = clamp(dot(v_p - v_a, ab) / max(dot(ab, ab), 1e-9), 0.0, 1.0);
+  if (u_mode == 1) {
+    float v = 1.0 - length(v_p - v_a - ab * t) / v_hw;
+    if (v <= 0.0) discard;
+    o = vec4(v, v, v, 1.0);
+    return;
+  }
   if (v_dashLen > 0.0) {
     float m = mod(v_along0 + t * v_seg, v_dashLen);
     bool on = m < v_dash.x || (m >= v_dash.x + v_dash.y && m < v_dash.x + v_dash.y + v_dash.z);
@@ -305,6 +383,10 @@ export function createRenderer(canvas, world) {
       gl.bindBuffer(gl.ARRAY_BUFFER, buffer(gl, d.dist));
       attrib(p, "a_d0", 1, gl.FLOAT, 4, 0, 1);
       attrib(p, "a_d1", 1, gl.FLOAT, 4, 4, 1);
+      gl.bindBuffer(gl.ARRAY_BUFFER, buffer(gl, d.nrm));
+      attrib(p, "a_n0", 2, gl.FLOAT, 8, 0, 1);
+      attrib(p, "a_n1", 2, gl.FLOAT, 8, 8, 1);
+      stats.gpuBytes += d.nrm.byteLength;
       gl.bindBuffer(gl.ARRAY_BUFFER, fid);
       attrib(p, "a_fid", 1, gl.UNSIGNED_SHORT, 0, 0, 1, true);
       stats.gpuBytes += d.dist.byteLength;
@@ -323,6 +405,43 @@ export function createRenderer(canvas, world) {
     }
     gl.bindVertexArray(null);
     layers[name] = L;
+  }
+
+  // ---- the distance field donuts read: each pixel's distance to the nearest country edge
+  const field = { tex: gl.createTexture(), fb: gl.createFramebuffer(), w: 0, h: 0 };
+  function drawField(view, px, dpr, dmax) {
+    const w = canvas.width, h = canvas.height;
+    // Its own unit: the line program reads units 1 and 2, and mustn't see the texture it draws into
+    gl.activeTexture(gl.TEXTURE3);
+    gl.bindTexture(gl.TEXTURE_2D, field.tex);
+    if (field.w !== w || field.h !== h) {
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, field.fb);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, field.tex, 0);
+      field.w = w; field.h = h;
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, field.fb);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.blendEquation(gl.MAX);
+    const p = progs.line;
+    gl.useProgram(p.p);
+    setView(p, view, px);
+    gl.uniform1i(p.u.u_mode, 1);
+    gl.uniform1f(p.u.u_dpr, dpr);
+    gl.uniform1f(p.u.u_dmax, dmax);
+    for (const name of ["countryedges", "coastline"]) {
+      gl.bindVertexArray(layers[name].vao);
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, layers[name].vertices - 1);
+      stats.drawCalls++;
+    }
+    gl.uniform1i(p.u.u_mode, 0);
+    gl.blendEquation(gl.FUNC_ADD);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
 
   /** A point layer's sprite atlas, from a canvas */
@@ -443,6 +562,7 @@ export function createRenderer(canvas, world) {
     stats.tileZoom = z;
   }
 
+  // A polygon layer: the shifted fills (shadows) first, then the rest in place
   function drawFill(name, view, px, dpr, multiply) {
     const L = layers[name], p = progs.fill;
     gl.useProgram(p.p);
@@ -450,13 +570,20 @@ export function createRenderer(canvas, world) {
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, L.feat.tex);
     gl.uniform1i(p.u.u_feat, 1);
+    gl.activeTexture(gl.TEXTURE3);
+    gl.bindTexture(gl.TEXTURE_2D, field.tex);
+    gl.uniform1i(p.u.u_edge, 3);
+    gl.uniform1f(p.u.u_dmax, Math.max(1, L.donutMax ?? 0));   // css px, as the field was drawn
     gl.uniform1i(p.u.u_multiply, multiply ? 1 : 0);
     gl.uniform1f(p.u.u_dpr, dpr);
     if (multiply) gl.blendFunc(gl.DST_COLOR, gl.ZERO);
     gl.bindVertexArray(L.vao);
-    gl.drawElements(gl.TRIANGLES, L.indices, gl.UNSIGNED_INT, 0);
+    for (const pass of L.shifted ? [1, 0] : [0]) {
+      gl.uniform1i(p.u.u_pass, pass);
+      gl.drawElements(gl.TRIANGLES, L.indices, gl.UNSIGNED_INT, 0);
+      stats.drawCalls++;
+    }
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-    stats.drawCalls++;
   }
 
   function drawPoints(name, view, px, dpr, { maxRank = 1e9, fade = 1 } = {}) {
@@ -502,7 +629,10 @@ export function createRenderer(canvas, world) {
     for (let s = 0; s < L.strokes; s++) {
       gl.clear(gl.STENCIL_BUFFER_BIT);
       gl.uniform1i(p.u.u_stroke, s);
-      gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, L.vertices - 1);
+      // A waved stroke: each segment cut into pieces
+      const pieces = L.waved?.[s] ? PIECES : 1;
+      gl.uniform1i(p.u.u_pieces, pieces);
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, 6 * pieces, L.vertices - 1);
       stats.drawCalls++;
     }
     gl.disable(gl.STENCIL_TEST);
@@ -538,7 +668,9 @@ export function createRenderer(canvas, world) {
       gl.blendEquation(gl.FUNC_ADD);
       sea(view, px, cfg, dpr, false);
       if (shown.relief) drawRelief(view, px, cfg.relief);
+      if (shown.graticule) drawLines("graticule", view, px, dpr);
       if (shown.countries) {
+        if (layers.countries.donutMax > 0) drawField(view, px, dpr, layers.countries.donutMax);
         drawFill("countries", view, px, dpr, cfg.countries.blend === "multiply");
         drawLines("countryedges", view, px, dpr);
         drawLines("coastline", view, px, dpr);

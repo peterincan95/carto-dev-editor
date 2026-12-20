@@ -787,6 +787,8 @@ select.ed-input { padding: 4px 6px; }
 .ed-ai { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid var(--ed-signal); }
 .ed-ai-head { display: flex; align-items: center; gap: 6px; font-weight: 600; color: var(--ed-text); }
 .ed-ai-head .ed-icon { color: var(--ed-signal); }
+.ed-ai-head .ed-icon-btn { margin-left: auto; }
+.ed-ai-head .ed-icon-btn .ed-icon { color: inherit; }
 .ed-ai-input { resize: vertical; font-family: inherit; }
 .ed-ai-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .ed-ai-result { display: flex; flex-direction: column; gap: 4px; padding-top: 4px; border-top: 1px solid var(--ed-border); }
@@ -945,6 +947,23 @@ button.ed-fold[aria-expanded="true"] .ed-icon { transform: rotate(90deg); }
 }
 .ed-menu-item { display: flex; align-items: center; gap: 8px; padding: 4px 8px; border: 0; background: none; color: var(--ed-text); text-align: left; cursor: pointer; font-family: inherit; color: var(--ed-muted); }
 .ed-menu-item:hover, .ed-menu-item:focus-visible { background: var(--ed-hover); }
+.ed-menu-item[aria-disabled="true"] { cursor: default; opacity: 0.45; }
+.ed-menu-item[aria-disabled="true"]:hover { background: none; }
+.ed-menu-sep { height: 1px; margin: 4px 0; background: var(--ed-border); }
+.ed-menu-item .ed-icon { color: var(--ed-signal); }
+/* An effect's main settings under a level's Symbol row */
+/* Symbology's Effects section: one folding block per effect */
+.ed-effects > .ed-rows { border: 0; gap: 6px; }
+.ed-effect { display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--ed-border); border-radius: 4px; padding: 2px 4px 2px 2px; }
+.ed-effect[data-drop] { box-shadow: 0 -2px var(--ed-signal); }
+.ed-effect[data-off] .ed-effect-name, .ed-effect[data-off] .ed-effect-body { opacity: 0.4; }
+.ed-effect-head { display: flex; align-items: center; gap: 2px; cursor: grab; }
+button.ed-effect-fold { display: flex; align-items: center; gap: 4px; flex: 1; min-width: 0; padding: 4px 2px; border: 0; background: none; text-align: left; cursor: pointer; font: inherit; font-weight: 600; color: var(--ed-text); }
+.ed-effect-fold .ed-fold { width: 14px; }
+.ed-effect-fold .ed-icon { transition: transform 0.12s; }
+.ed-effect-fold[aria-expanded="true"] .ed-icon { transform: rotate(90deg); }
+.ed-effect-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ed-effect-body { display: flex; flex-direction: column; gap: 6px; padding: 0 4px 6px 20px; }
 .ed-iconwin { width: 420px; }
 .ed-ai-suggestions { display: flex; flex-direction: column; gap: 4px; }
 .ed-ai-suggestions:empty { display: none; }

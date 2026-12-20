@@ -32,10 +32,30 @@ export const CONFIG = {
     sharpness: 1,                 // 0.5–2, finer tiles than the screen needs (above 1) or coarser
   },
 
+  // Graticule: meridians and parallels every 15°, under the countries
+  graticule: {
+    color: "#ffffff",
+    width: 0.6,                   // px
+    opacity: 0.5,
+    symbol: {
+      layers: [{ type: "stroke", color: "#ffffff", width: 0.6, opacity: 0.5, classColor: true }],
+      effects: [{ type: "wave", period: 60, amplitude: 2, seed: 3, shape: "random" }],
+    },
+    classes: [
+      { id: "meridians" },
+      { id: "parallels" },
+    ],
+  },
+
   // Countries: fills by Natural Earth's MAPCOLOR7, so neighbours differ, and the coastline
   countries: {
     blend: "multiply",            // multiply or normal: how the fills meet the relief
     fillOpacity: 0.85,
+    // A soft band of each country's colour inside its border, the rest paler
+    symbol: {
+      layers: [{ type: "fill", color: "#888888", opacity: 0.9, classColor: true }],
+      effects: [{ type: "donut", width: 7, softness: 0.8, interior: 0.3 }],
+    },
     outlineColor: "#3d5566",      // the coastline
     outlineWidth: 0.8,            // px
     outlineOpacity: 0.9,

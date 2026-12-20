@@ -12,6 +12,11 @@
 //   ai-settings   Global settings' prompt: an instruction and every setting
 //                 on the page, each with its type and range. Claude returns new
 //                 values, shown as suggestions like Symbology's.
+//   ai-effect     The symbol editor's Create new effect: a description of an
+//                 effect, the geometry and the symbol it's for. Claude returns a
+//                 new effect type built from the primitives in
+//                 src/shared/effects.js (settings, main, ops), checked here; one
+//                 that needs drawing they can't do is out of scope (the chat).
 //   ai-proofread  Copy mode's Proofread: the strings in the popup. Claude
 //                 returns each one corrected (spelling, grammar, sentence
 //                 structure) plus notes on factual problems, which it doesn't
@@ -23,6 +28,7 @@ import path from "node:path";
 import { COLORMAPS } from "../src/shared/colormaps.js";
 import { RAMP_SCALES } from "../src/shared/ramp.js";
 import { SHAPES } from "../src/shared/symbol.js";
+import { BUILT_IN, PRIMITIVES, checkEffectType, effectId } from "../src/shared/effects.js";
 import { checkBreaks } from "../src/breaks.js";
 import { sameData } from "../src/copy-template.js";
 
@@ -67,6 +73,7 @@ How to answer:
   Class breaks (type breaks) set the ranges of a level's classes, as one ascending list with one more value than the level has classes (counts gives how many): class i runs from breaks[i] to breaks[i+1], so neighbouring classes always meet. Change ranges only through it.
   A custom curve (type curve) is the scale of a continuous ramp drawn by hand: [[x, y], ...], x the place in the value range (0 at the ramp's start value, 1 at its end), y the place on the colour ramp (0 to 1). Points go in ascending x, from x 0 to x 1, at most 32; the curve passes smoothly through them without overshooting. It applies only to a custom scale: setting a curve also switches the scale to custom, so don't set the scale too.
   classColor marks what takes each class's colour ("fill", "stroke" or "both" on a marker, true on a stroke or fill), on any number of layers, so classes need only their colour. A level's size scales the whole symbol so its largest marker is that size.
+  A symbol may also have effects, applied in order after its layers: "effects": [{ "type": "wave", "period": 40, "amplitude": 3, "seed": 1 }, ...]. Use only the effect types listed, for this layer's geometry, with their settings (leave a setting out for its default); "enabled": false switches one off. When you change a symbol that has effects, keep them unless asked otherwise.
 - summary: one or two plain sentences on what you changed and why, for the developer.
 ${scopeRule("the listed properties of the levels given (the picked level and the levels below it)", "Symbology")}`;
 
@@ -78,6 +85,51 @@ How to answer:
 - Keep values in the setting's range and options. Colours are 6-digit hex. Colour ramps must be one of the ramp ids given, or a custom gradient: [[place, "#rrggbb"], ...], places 0 to 1 in ascending order from 0 to 1, 2 to 16 stops, blended evenly between them; use one only when asked for colours no listed ramp has. Date-times keep the form they have.
 - summary: one or two plain sentences on what you changed and why, for the developer.
 ${scopeRule("the values of the settings given", "Global settings")}`;
+
+const EFFECT_SYSTEM = `You are designing a new effect for a map symbol in an in-browser editor. Symbols are layered (markers for points; strokes, and fills for polygons) and carry a stack of effects. A new effect type is built from primitives, applied in order to the symbol's layers:
+${Object.entries(PRIMITIVES).map(([k, p]) => `- ${k} { ${Object.entries(p.args).map(([a, t]) => `${a}: ${Array.isArray(t) ? t.map((x) => `"${x}"`).join(" | ") : t}`).join(", ")} }${p.nested ? ", ops: [...]" : ""}${p.geometry ? ` (only for ${p.geometry.join(" and ")} symbols)` : ""}`).join("\n")}
+What they do:
+- copy: copies of the layers so far, placed below or above them, recoloured (color) and faded (opacity multiplies) if given, with their own ops (nested ops apply to the copies only). Use it for shadows, glows, doubled lines, outlines offset from the original.
+- move: shifts layers by dx, dy screen px (up is +).
+- wave: makes strokes wavy: amplitude (px across), period (px along), seed (a whole number, for random waves), shape "random" (each half wave a random height) or "sine".
+- donut: turns polygon fills into a band of width px inside the outline, its inner edge faded over softness (0 to 1) of the band, and the inside still filled at interior (0 to 1) of the fill's opacity.
+- opacity: multiplies every layer's opacity by factor.
+Every argument is a literal or "$name", the value of one of the effect's settings.
+
+How to answer:
+- label: a short name for the menu (one to three words, sentence case).
+- geometry: the geometries it works for, from "point", "line", "polygon"; include the one given.
+- paramsJson: the settings, as JSON text: { "name": { "type": "number", "min": 0, "max": 20, "step": 0.5, "unit": "px", "default": 3 }, ... }; types number (with min, max, step, unit if it has one, default), opacity (0 to 1, default), color (default "#rrggbb"), select (options, default), boolean (default). At most 8, named in camelCase. Expose what someone would want to tune; fix the rest as literals.
+- main: the one to three settings that change the look most.
+- opsJson: the ops, as JSON text: [{ "op": "copy", "place": "below", "color": "$color", "ops": [{ "op": "move", "dx": "$offset", "dy": 0 }] }]. At most 12 ops, copies nested at most 3 deep.
+- summary: one plain sentence on what the effect does and how it's built.
+- Defaults should look good on the symbol given.
+${`Scope: you may only build the effect from these primitives. Before answering, check whether the description can be done with them. If it can't (it needs drawing they don't do: blurs, gradients, textures, sketchy or hand-drawn lines, animation, changing the data, or anything else), make no effect: return empty paramsJson ("{}") and opsJson ("[]"), put a short plain phrase naming what's needed in outOfScope (for example "a blurred glow"), use summary for one sentence on what it needs (a new primitive in the app's renderer, written as code), and set askIn to "chat". Otherwise outOfScope is "" and askIn is "chat".`}`;
+
+const EFFECT_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["summary", "outOfScope", "askIn", "label", "geometry", "paramsJson", "main", "opsJson"],
+  properties: {
+    summary: { type: "string" },
+    outOfScope: { type: "string" },
+    askIn: { type: "string", enum: ["chat"] },
+    label: { type: "string" },
+    geometry: { type: "array", items: { type: "string", enum: ["point", "line", "polygon"] } },
+    paramsJson: { type: "string" },
+    main: { type: "array", items: { type: "string" } },
+    opsJson: { type: "string" },
+  },
+};
+
+export function effectPrompt({ description, geometry, symbol, types = {} }) {
+  return [
+    block("description", description),
+    block("geometry", geometry),
+    block("symbol", JSON.stringify(symbol ?? { layers: [] })),
+    block("effect types there already", Object.entries(types).map(([id, t]) => `${id}: ${t.label} (${(t.geometry ?? []).join(", ")})`).join("\n") || "(none)"),
+  ].join("\n\n");
+}
 
 const PROOFREAD_SYSTEM = `You are proofreading the copy of a web app (its interface text) from an in-browser editor. You get one or more strings, each with an id.
 
@@ -205,7 +257,9 @@ export function stylePrompt({ instruction, element = {}, rules = [], files = [] 
 const RAMP_IDS = COLORMAPS.map((c) => c.id);
 const fmt = (v) => (v === undefined ? "(none)" : JSON.stringify(v));
 
-export function symbologyPrompt({ instruction, layer = {}, props = {}, levels = [], icons = [] }) {
+const effectLine = ([id, t]) => `${id} ("${t.label}", for ${(t.geometry ?? ["point", "line", "polygon"]).join(", ")}): ${Object.entries(t.params ?? {}).map(([k, d]) => `${k} ${d.type}${d.min != null ? ` ${d.min}–${d.max}` : ""}${d.unit ? ` ${d.unit}` : ""}${d.options ? ` (${d.options.join(" | ")})` : ""}, default ${JSON.stringify(d.default)}`).join("; ")}`;
+
+export function symbologyPrompt({ instruction, layer = {}, props = {}, levels = [], icons = [], effects = BUILT_IN }) {
   const types = Object.values(props).map((d) => d.type);
   return [
     block("instruction", instruction),
@@ -226,6 +280,7 @@ export function symbologyPrompt({ instruction, layer = {}, props = {}, levels = 
       `in the project: ${icons.filter((i) => i.installed).map((i) => i.id).join(", ") || "(none)"}`,
       `from the libraries (matching the instruction): ${icons.filter((i) => !i.installed).map((i) => `${i.id} (${i.name}${i.category ? `, ${i.category}` : ""})`).join(", ") || "(none)"}`,
     ].join("\n")) : "",
+    types.includes("symbol") ? block("effect types", Object.entries(effects).filter(([, t]) => !layer.geometry || !t.geometry || t.geometry.includes(layer.geometry)).map(effectLine).join("\n")) : "",
   ].filter(Boolean).join("\n\n");
 }
 
@@ -269,7 +324,7 @@ function checkGradient(v) {
 }
 
 // A value Claude gave, checked against its property: { value } or { error }
-export function checkValue(def = {}, v, { known = () => false, count } = {}) {
+export function checkValue(def = {}, v, { known = () => false, count, effects = BUILT_IN } = {}) {
   const t = def.type;
   if (v === null) return { value: undefined };
   if (t === "color") return typeof v === "string" && /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(v) ? { value: v.toLowerCase() } : { error: "isn't a hex colour" };
@@ -287,7 +342,7 @@ export function checkValue(def = {}, v, { known = () => false, count } = {}) {
     const err = checkGradient(v);
     return err ? { error: err } : { value: v.map(([t, c]) => [t, c.toLowerCase()]) };
   }
-  if (t === "symbol") return checkSymbol(v, known);
+  if (t === "symbol") return checkSymbol(v, known, effects);
   if (t === "curve") { const err = checkCurve(v); return err ? { error: err } : { value: v }; }
   if (t === "basemap") return typeof v === "string" && v.trim() ? { value: v.trim() } : { error: "isn't a basemap" };
   if (t === "datetime") return typeof v === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(v) && !Number.isNaN(Date.parse(v)) ? { value: v } : { error: "isn't a date-time" };
@@ -302,8 +357,27 @@ export function checkValue(def = {}, v, { known = () => false, count } = {}) {
 const hex = (v) => typeof v === "string" && /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(v);
 const num = (v, lo = -Infinity, hi = Infinity) => typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
 const MARKER = { icon: 0, size: [0, 200], offsetX: [-200, 200], offsetY: [-200, 200], rotation: [-360, 360], fill: "c", fillOpacity: [0, 1], stroke: "c", strokeWidth: [0, 50], strokeOpacity: [0, 1], classColor: 0, enabled: 0 };
-function checkSymbol(v, known) {
+// A symbol's effects: known types, each setting one the type has, in its range
+function checkEffects(list, types) {
+  if (list === undefined) return null;
+  if (!Array.isArray(list) || list.length > 8) return "has effects that aren't a list of at most 8";
+  for (const e of list) {
+    const t = e && types[e.type];
+    if (!t) return `has an unknown effect (${e?.type})`;
+    for (const [k, val] of Object.entries(e)) {
+      if (k === "type") continue;
+      if (k === "enabled") { if (typeof val !== "boolean") return "has a bad enabled value on an effect"; continue; }
+      if (!t.params?.[k]) return `has a setting ${t.label} doesn't have (${k})`;
+      const c = checkValue(t.params[k], val);
+      if (c.error) return `has ${t.label} ${k} that ${c.error}`;
+    }
+  }
+  return null;
+}
+function checkSymbol(v, known, effects = BUILT_IN) {
   if (!v || typeof v !== "object" || !Array.isArray(v.layers) || v.layers.length > 12) return { error: "isn't a symbol ({ layers: [...] }, at most 12)" };
+  const fxError = checkEffects(v.effects, effects);
+  if (fxError) return { error: fxError };
   const icons = [];
   for (const l of v.layers) {
     if (!l || typeof l !== "object") return { error: "has a layer that isn't an object" };
@@ -348,8 +422,10 @@ function outOfScope(data, cost, ms, empty, mode) {
   return { summary: String(data.summary ?? ""), outOfScope: what, askIn, ...empty, cost, ms };
 }
 
-export function createAi({ claude, css = [], root, icons = null }) {
+export function createAi({ claude, css = [], root, icons = null, effects = null }) {
   const norm = (f) => path.normalize(path.resolve(root, f));
+  // Effect types a symbol may use: the built-in ones and the project's
+  const effectTypes = () => ({ ...BUILT_IN, ...(effects ? effects["effects-module"]() : {}) });
   const cssFile = (f) => css.find((c) => norm(c) === norm(f));
 
   return {
@@ -405,7 +481,7 @@ export function createAi({ claude, css = [], root, icons = null }) {
       }
       const { data, cost, ms } = await claude.run({
         system: SYMBOLOGY_SYSTEM, schema: SYMBOLOGY_SCHEMA, signal,
-        prompt: symbologyPrompt({ ...body, instruction, props, levels, icons: [...offer.values()] }),
+        prompt: symbologyPrompt({ ...body, instruction, props, levels, icons: [...offer.values()], effects: effectTypes() }),
       });
       const scope = outOfScope(data, cost, ms, { changes: [], icons: [] }, "Symbology");
       if (scope) return scope;
@@ -422,7 +498,7 @@ export function createAi({ claude, css = [], root, icons = null }) {
         if (!(level.props ?? []).includes(c.prop) || !props[c.prop]) { skipped.push(`${where}: not a property this level lists`); continue; }
         if (v === null && !(level.inherits ?? []).includes(c.prop)) { skipped.push(`${where}: this level can't inherit it`); continue; }
         if (v === null && props[c.prop].type === "breaks") { skipped.push(`${where}: class breaks can't be removed`); continue; }
-        const checked = checkValue(props[c.prop], v, { known: (id) => offer.has(id), count: level.counts?.[c.prop] });
+        const checked = checkValue(props[c.prop], v, { known: (id) => offer.has(id), count: level.counts?.[c.prop], effects: effectTypes() });
         if (checked.error) { skipped.push(`${where}: the value ${checked.error}`); continue; }
         for (const id of checked.icons ?? []) {
           const ic = offer.get(id);
@@ -463,6 +539,29 @@ export function createAi({ claude, css = [], root, icons = null }) {
       }
       if (skipped.length) out.skipped = skipped;
       return out;
+    },
+
+    async "ai-effect"(body, { signal } = {}) {
+      const description = String(body.description ?? "").trim();
+      if (!description) throw new Error("Describe the effect first.");
+      if (!effects) throw new Error("This project has no effects module (the plugin's effects option).");
+      const geometry = ["point", "line", "polygon"].includes(body.geometry) ? body.geometry : "line";
+      const types = effectTypes();
+      const { data, cost, ms } = await claude.run({
+        system: EFFECT_SYSTEM, schema: EFFECT_SCHEMA, signal,
+        prompt: effectPrompt({ description, geometry, symbol: body.symbol, types }),
+      });
+      const scope = outOfScope(data, cost, ms, { type: null }, "Symbology");
+      if (scope) return scope;
+      const parse = (text, dflt) => { try { return JSON.parse(text); } catch { return dflt; } };
+      const geom = Array.isArray(data.geometry) ? data.geometry : [];
+      const { type, problems } = checkEffectType({
+        label: data.label, geometry: geom.includes(geometry) ? geom : [...geom, geometry],
+        params: parse(data.paramsJson, {}), main: data.main, ops: parse(data.opsJson, []),
+      });
+      if (!type) throw new Error(`Claude's effect couldn't be used: ${problems.join(" ")}`);
+      const taken = Object.fromEntries([...Object.keys(types), ...(Array.isArray(body.taken) ? body.taken : [])].map((id) => [id, true]));
+      return { summary: String(data.summary ?? ""), id: effectId(type.label, taken), type, ...(problems.length ? { skipped: problems } : {}), cost, ms };
     },
 
     async "ai-proofread"(body, { signal } = {}) {

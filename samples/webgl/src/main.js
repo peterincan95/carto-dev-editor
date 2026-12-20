@@ -11,7 +11,11 @@ import { heightAt, makeTracks, makeSites, makeReadings, makeZones } from "./data
 import { effective } from "./resolve.js";
 import { rampBytes, rampSteps, rampCss, rampRgbAt, position } from "./ramp.js";
 import { drawMarkers, markerExtent, fillPolygon, strokeLayers, toSVG } from "./symbol.js";
+import { registerEffects, displaceLine } from "./effects.js";
 import { ICONS } from "./icons.js";
+import { EFFECTS } from "./symbol-effects.js";
+
+registerEffects(EFFECTS);   // the effects made in the dev editor
 
 // ---------------------------------------------------------------- copy
 
@@ -118,20 +122,54 @@ const trackStrokes = (st) => (st.symbol?.layers?.length
   ? strokeLayers(st.symbol, { color: st.color, opacity: st.opacity })
   : [{ color: st.color, width: st.width, opacity: st.opacity }]);
 
-// Stacked fat lines: one object per stroke, sharing the class's geometry
+// Stacked fat lines: one object per stroke, sharing the class's geometry. A
+// stroke with effects (a wave, a shadow's move) gets its own, its lines moved
+// on the ground at DASH_UNITS per px (the 3D view has no one screen scale).
 const lineResolution = new THREE.Vector2(1, 1);
-const DASH_UNITS = 0.12;   // world units per px of a dash pattern
-function lineStack(cls, order, layerGroup) {
+const DASH_UNITS = 0.12;   // world units per px of a dash pattern or effect
+function lineStack(cls, order, layerGroup, lift = 0.4) {
   const group = new THREE.Group();   // the class's own, so it can be hidden
   layerGroup.add(group);
-  return { cls, order, group, objs: [], geometry: new LineSegmentsGeometry(), total: 0 };
+  return { cls, order, group, objs: [], geometry: new LineSegmentsGeometry(), total: 0, lines: [], lift };
 }
-function setStackGeometry(stack, segs) {
+// Polylines ([[x, z], ...]) as segments on the ground
+function segmentsOf(lines, lift) {
+  const segs = [];
+  for (const pts of lines) {
+    for (let i = 1; i < pts.length; i++) {
+      const [x0, z0] = pts[i - 1], [x1, z1] = pts[i];
+      segs.push(x0, ground(x0, z0, lift), z0, x1, ground(x1, z1, lift), z1);
+    }
+  }
+  return segs;
+}
+// A stroke's own geometry when it has effects, else the stack's
+function strokeGeometry(stack, o, fx) {
+  const key = JSON.stringify(fx ?? []);
+  if (!fx?.length) {
+    if (o.userData.own) { o.userData.own.dispose(); o.userData.own = null; o.userData.key = null; }
+    return stack.geometry;
+  }
+  if (o.userData.own && o.userData.key === key && o.userData.from === stack.geometry) return o.userData.own;
+  o.userData.own?.dispose();
+  // x right, z towards the viewer: up on the map is -z
+  const lines = stack.lines.map((pts) => displaceLine(pts.map(([x, z]) => [x, -z]), fx, DASH_UNITS).map(([x, y]) => [x, -y]));
+  const segs = segmentsOf(lines, stack.lift);
+  o.userData.own = new LineSegmentsGeometry().setPositions(segs);
+  o.userData.own.userData.total = segs.length / 6;
+  o.userData.key = key;
+  o.userData.from = stack.geometry;
+  return o.userData.own;
+}
+// lines: the polylines ([[x, z], ...]) the stack draws
+function setStackGeometry(stack, lines) {
+  stack.lines = lines;
+  const segs = segmentsOf(lines, stack.lift);
   stack.geometry.dispose();
   stack.geometry = new LineSegmentsGeometry().setPositions(segs);
   stack.total = segs.length / 6;
   for (const o of stack.objs) {
-    o.geometry = stack.geometry;
+    o.geometry = strokeGeometry(stack, o, o.userData.fx);
     if (o.material.dashed) o.computeLineDistances();
   }
 }
@@ -146,9 +184,13 @@ function setStackStrokes(stack, strokes, pr) {
     const o = stack.objs.pop();
     stack.group.remove(o);
     o.material.dispose();
+    o.userData.own?.dispose();
   }
   strokes.forEach((l, i) => {
     const o = stack.objs[i], m = o.material;
+    o.userData.fx = l.fx;
+    const g = strokeGeometry(stack, o, l.fx);
+    if (o.geometry !== g) { o.geometry = g; if (m.dashed) o.computeLineDistances(); }
     o.renderOrder = stack.order + i * 0.01;
     o.visible = l.width > 0;
     m.color.set(l.color);
@@ -168,16 +210,7 @@ const trackData = makeTracks(trackClasses().map(({ c }) => c.id));
 const trackStacks = trackClasses().map(({ c }) => lineStack(c.id, 0, layerGroups.tracks));
 
 function buildTracks() {
-  for (const stack of trackStacks) {
-    const segs = [];
-    for (const t of trackData.filter((d) => d.cls === stack.cls)) {
-      for (let i = 1; i < t.points.length; i++) {
-        const [x0, z0] = t.points[i - 1], [x1, z1] = t.points[i];
-        segs.push(x0, ground(x0, z0), z0, x1, ground(x1, z1), z1);
-      }
-    }
-    setStackGeometry(stack, segs);
-  }
+  for (const stack of trackStacks) setStackGeometry(stack, trackData.filter((d) => d.cls === stack.cls).map((t) => t.points));
 }
 
 // Round points with a fill and an outline, each with its own opacity. size is
@@ -318,7 +351,7 @@ const zoneStyle = (c) => {
   return { color: v("color"), fillOpacity: v("fillOpacity"), outlineColor: v("outlineColor"), outlineWidth: v("outlineWidth"), outlineOpacity: v("outlineOpacity"), symbol: v("symbol") };
 };
 const zoneStrokes = (st) => (st.symbol?.layers?.length
-  ? strokeLayers(st.symbol, { color: st.color })
+  ? strokeLayers(st.symbol, { color: st.color, geometry: "polygon" })
   : [{ color: st.outlineColor, width: st.outlineWidth, opacity: st.outlineOpacity }]);
 const zoneGeo = new THREE.PlaneGeometry(90, 90, 160, 160).rotateX(-Math.PI / 2);
 const zoneCanvas = Object.assign(document.createElement("canvas"), { width: 2048, height: 2048 });
@@ -330,7 +363,7 @@ const zoneFill = new THREE.Mesh(zoneGeo, new THREE.MeshBasicMaterial({
 }));
 zoneFill.renderOrder = 0.5;
 layerGroups.zones.add(zoneFill);
-const zoneStacks = CONFIG.zones.classes.map((c) => lineStack(c.id, 0.6, layerGroups.zones));
+const zoneStacks = CONFIG.zones.classes.map((c) => lineStack(c.id, 0.6, layerGroups.zones, 0.15));
 const HATCH_SCALE = 2;   // texture px per symbol px, for hatches
 // Point in polygon (x, z), for picking
 const inRing = (ring, x, z) => {
@@ -347,22 +380,17 @@ function buildZones() {
   for (let i = 0; i < pos.count; i++) pos.setY(i, baseHeights[i] * CONFIG.verticalExaggeration + 0.05);
   pos.needsUpdate = true;
   zoneGeo.computeVertexNormals();
-  // Outlines: each edge cut into short pieces that follow the ground
+  // Outlines: each edge cut into short pieces that follow the ground, closed
   for (const stack of zoneStacks) {
-    const segs = [];
-    for (const z of zoneData.filter((d) => d.cls === stack.cls)) {
+    setStackGeometry(stack, zoneData.filter((d) => d.cls === stack.cls).map((z) => {
       const pts = [];
       z.ring.forEach(([x0, z0], k) => {
         const [x1, z1] = z.ring[(k + 1) % z.ring.length];
         const n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, z1 - z0) / 0.5));
         for (let s = 0; s < n; s++) pts.push([x0 + ((x1 - x0) * s) / n, z0 + ((z1 - z0) * s) / n]);
       });
-      pts.forEach(([x0, z0], k) => {
-        const [x1, z1] = pts[(k + 1) % pts.length];
-        segs.push(x0, ground(x0, z0, 0.15), z0, x1, ground(x1, z1, 0.15), z1);
-      });
-    }
-    setStackGeometry(stack, segs);
+      return [...pts, pts[0]];
+    }));
   }
 }
 function applyZones() {
@@ -477,7 +505,12 @@ const clock = new THREE.Clock();
 renderer.setAnimationLoop(() => {
   const dt = clock.getDelta();
   if (playing) progress = (progress + (dt * CONFIG.playSpeed) / 10) % 1;
-  for (const stack of trackStacks) stack.geometry.instanceCount = Math.ceil(stack.total * (0.15 + 0.85 * progress));
+  // Each stroke's geometry by the same share (a waved one has more segments)
+  const share = 0.15 + 0.85 * progress;
+  for (const stack of trackStacks) {
+    stack.geometry.instanceCount = Math.ceil(stack.total * share);
+    for (const o of stack.objs) if (o.userData.own) o.userData.own.instanceCount = Math.ceil(o.userData.own.userData.total * share);
+  }
   controls.update();
   // The CPU time render() takes, smoothed (for the dev editor's Performance mode)
   const t0 = performance.now();
