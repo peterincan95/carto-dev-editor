@@ -2,10 +2,11 @@
   "name": "carto-dev-editor-samples",
   "private": true,
   "type": "module",
-  "description": "Small test apps for carto-dev-editor: one ArcGIS map, one three.js (WebGL) map.",
+  "description": "Small test apps for carto-dev-editor: an ArcGIS map, a three.js (WebGL) map, and a WebGL2 world map of Natural Earth data.",
   "scripts": {
     "arcgis": "vite --config arcgis/vite.config.js",
-    "webgl": "vite --config webgl/vite.config.js"
+    "webgl": "vite --config webgl/vite.config.js",
+    "world": "vite --config world/vite.config.js"
   },
   "dependencies": {
     "@arcgis/core": "^5.2.7",

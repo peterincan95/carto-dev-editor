@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title></title>
+  </head>
+  <body>
+    <canvas id="map"></canvas>
+    <div class="card">
+      <h1 data-copy="title"></h1>
+      <p class="subtitle" data-copy="subtitle"></p>
+      <p class="intro" data-copy="intro"></p>
+      <ul class="legend" id="legend"></ul>
+    </div>
+    <div class="zoom">
+      <button type="button" id="zoom-in" data-copy-label="controls.zoomIn">+</button>
+      <button type="button" id="zoom-out" data-copy-label="controls.zoomOut">−</button>
+      <button type="button" id="home" data-copy-label="controls.home">⌂</button>
+    </div>
+    <p class="notice" id="notice" hidden data-copy="notice"></p>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

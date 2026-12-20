@@ -1,0 +1,43 @@
+// All copy for the world sample.
+export const STRINGS = {
+  // Placeholders: lorem ipsum until the copy is written
+  pageTitle: "Lorem ipsum",
+  title: "Lorem ipsum dolor",
+  subtitle: "Consectetur adipiscing elit sed do",
+  intro: "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation.",
+  notice: "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt.",
+  controls: {
+    zoomIn: "Zoom in",
+    zoomOut: "Zoom out",
+    home: "Reset view",
+  },
+  legend: {
+    relief: "Relief",
+    countries: "Countries",
+    states: "States and provinces",
+    borders: "Borders",
+    roads: "Roads",
+    cities: "Cities",
+    classes: {
+      c1: "Colour 1",
+      c2: "Colour 2",
+      c3: "Colour 3",
+      c4: "Colour 4",
+      c5: "Colour 5",
+      c6: "Colour 6",
+      c7: "Colour 7",
+      boundary: "Boundary",
+      statistical: "Statistical",
+      international: "International",
+      disputed: "Disputed",
+      limit: "Limit",
+      major: "Major highway",
+      secondary: "Secondary highway",
+      road: "Road",
+      ferry: "Ferry",
+      capital: "Capital",
+      admin1: "State capital",
+      place: "Town",
+    },
+  },
+};

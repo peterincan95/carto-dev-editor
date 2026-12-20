@@ -2,3 +2,6 @@ node_modules/
 dist/
 inspo/
 samples/*/.dev-editor.json
+# Natural Earth source data and the world sample's built data (scripts/build-world-data.py)
+sample-data/
+samples/world/public/data/

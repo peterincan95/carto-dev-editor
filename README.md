@@ -269,6 +269,10 @@ samples/arcgis       ArcGIS sample: 2D map (index.html) and 3D scene (scene.html
 samples/webgl        three.js sample: terrain as an elevation raster on a ramp texture, fat lines, point classes with
                      fill and outline opacity, polygon zones draped on the terrain, layered symbols (point sprites,
                      painted fills and hatches, stacked dashed lines), continuous points, lighting
+samples/world        WebGL2 sample on real data: Natural Earth 10m countries, coastline, borders, states, roads and
+                     cities on Equal Earth, over tiled shaded relief; its own renderer (no library), per-feature
+                     looks in float textures, zoom-gated ranks, CPU picking
+scripts/build-world-data.py  projects Natural Earth to Equal Earth and tiles the relief for samples/world
 test/                node --test
 ```
 
@@ -286,7 +290,19 @@ npm --prefix samples run arcgis
 npm --prefix samples run webgl
 ```
 
-ArcGIS runs on port 5181 (the 3D scene is at /scene.html), WebGL on 5182. The places and data in both are made up: the continuous values are skewed like property values (lognormal, a few very high), for testing log ramps.
+```powershell
+npm --prefix samples run world
+```
+
+ArcGIS runs on port 5181 (the 3D scene is at /scene.html), WebGL on 5182, the world map on 5184. The places and data in the first two are made up: the continuous values are skewed like property values (lognormal, a few very high), for testing log ramps.
+
+**The world sample's data** isn't in git. Download from [Natural Earth](https://www.naturalearthdata.com/downloads/) the 10m cultural and physical vectors (all themes) and the high-resolution shaded relief SR_HR_UD, and unzip them into `sample-data/` as `10m_cultural/10m_cultural/`, `10m_physical/` and `SR_HR_UD/`. Then build `samples/world/public/data/` (about 40 MB; the relief tiles take about six minutes):
+
+```powershell
+python -u scripts/build-world-data.py
+```
+
+`vectors` or `relief` after it builds only that part. It needs numpy, pillow, pyshp and shapely.
 
 ## Tests
 
