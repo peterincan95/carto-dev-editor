@@ -27,8 +27,9 @@ export const CONFIG = {
     blend: "multiply",            // multiply or normal: how it meets the ocean below
     brightness: 0.12,             // -1–1
     contrast: 1,                  // 0–3
-    shadowColor: "#2b2f38",
-    highlightColor: "#ffffff",
+    // Shadows to highlights: a ramp id or gradient stops (ramp.js)
+    colormap: [[0, "#2b2f38"], [1, "#ffffff"]],
+    reverseColormap: false,
     sharpness: 1,                 // 0.5–2, finer tiles than the screen needs (above 1) or coarser
   },
 

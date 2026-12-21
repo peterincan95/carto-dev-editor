@@ -20,6 +20,7 @@
 //   class's layered symbol from a sprite atlas, scaled to the feature's size.
 import { program, buffer, rgb, FeatureTexture, FETCH_GLSL } from "./gl.js";
 import { EDGE_GLSL } from "./projection.js";
+import { rampBytes } from "./ramp.js";
 import { WAVE_GLSL } from "./effects.js";
 
 export const MAX_STROKES = 6;
@@ -88,13 +89,13 @@ out vec4 o;
 ${VIEW_GLSL}
 ${EDGE_GLSL}
 uniform sampler2D u_tex;
-uniform vec3 u_shadow, u_high;
+uniform sampler2D u_ramp;   // 256 x 1, shadows to highlights
 uniform float u_bright, u_contrast, u_opacity;
 uniform int u_multiply;
 void main() {
   if (insideBy(v_world) < 0.0) discard;
   float g = clamp((texture(u_tex, v_uv).r - 0.5) * u_contrast + 0.5 + u_bright, 0.0, 1.0);
-  vec3 c = mix(u_shadow, u_high, g);
+  vec3 c = texture(u_ramp, vec2((g * 255.0 + 0.5) / 256.0, 0.5)).rgb;
   o = u_multiply == 1 ? vec4(mix(vec3(1.0), c, u_opacity), 1.0) : vec4(c, u_opacity);
 }`;
 
@@ -510,14 +511,29 @@ export function createRenderer(canvas, world) {
     if (p.u.u_yMax) gl.uniform1f(p.u.u_yMax, world.yMax);
   }
 
+  // The relief's gradient as a lookup texture, remade when it changes
+  const ramp = { tex: gl.createTexture(), key: "" };
+  function reliefRamp(cfg) {
+    gl.activeTexture(gl.TEXTURE4);
+    gl.bindTexture(gl.TEXTURE_2D, ramp.tex);
+    const key = JSON.stringify([cfg.colormap, cfg.reverseColormap]);
+    if (key === ramp.key) return;
+    ramp.key = key;
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 256, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, rampBytes(cfg.colormap, cfg.reverseColormap));
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  }
+
   function drawRelief(view, px, cfg) {
     if (!relief) return;
     const p = progs.tile;
     gl.useProgram(p.p);
     setView(p, view, px);
     gl.bindVertexArray(empty);
-    gl.uniform3fv(p.u.u_shadow, rgb(cfg.shadowColor));
-    gl.uniform3fv(p.u.u_high, rgb(cfg.highlightColor));
+    reliefRamp(cfg);
+    gl.uniform1i(p.u.u_ramp, 4);
     gl.uniform1f(p.u.u_bright, cfg.brightness);
     gl.uniform1f(p.u.u_contrast, cfg.contrast);
     gl.uniform1f(p.u.u_opacity, cfg.opacity);

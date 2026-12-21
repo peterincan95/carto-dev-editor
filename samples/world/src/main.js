@@ -11,6 +11,7 @@ import { rgb } from "./gl.js";
 import { drawMarkers, markerExtent, strokeLayers, fillLayers, toSVG } from "./symbol.js";
 import { registerEffects } from "./effects.js";
 import { ICONS } from "./icons.js";
+import { rampCss } from "./ramp.js";
 import { EFFECTS } from "./symbol-effects.js";
 
 registerEffects(EFFECTS);   // the effects made in the dev editor
@@ -338,7 +339,7 @@ function swatch(id) {
     el.innerHTML = toSVG(sym, { color: effective([CONFIG[id], first], "color"), icons: ICONS, geometry: GEOMETRY[id], box: 16 });
     return el;
   }
-  if (id === "relief") el.style.background = `linear-gradient(90deg, ${CONFIG.relief.shadowColor}, ${CONFIG.relief.highlightColor})`;
+  if (id === "relief") el.style.background = rampCss(CONFIG.relief.colormap, CONFIG.relief.reverseColormap);
   else if (id === "countries") el.style.background = `linear-gradient(90deg, ${CONFIG.countries.classes.map((c, i, a) => `${c.color} ${(i / a.length) * 100}% ${((i + 1) / a.length) * 100}%`).join(", ")})`;
   else if (id === "cities") el.style.background = CONFIG.cities.classes[0].color;
   else el.style.background = effective([CONFIG[id], CONFIG[id].classes[0]], "color");
@@ -549,11 +550,10 @@ function register() {
             blend: { type: "select", options: ["multiply", "normal"] },
             brightness: { type: "number", min: -1, max: 1, step: 0.01 },
             contrast: { type: "number", min: 0, max: 3, step: 0.05 },
-            shadowColor: { type: "color" },
-            highlightColor: { type: "color" },
+            colormap: { type: "colormap", label: "Gradient" },
             sharpness: { type: "number", min: 0.5, max: 2, step: 0.05, unit: "×" },
           },
-          own: ["opacity", "blend", "brightness", "contrast", "shadowColor", "highlightColor", "sharpness"],
+          own: ["opacity", "blend", "brightness", "contrast", "colormap", "sharpness"],
         },
       ],
     });
