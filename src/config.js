@@ -3,6 +3,7 @@
 // staging a change in the session, and the field controls.
 import { h, request } from "./ui.js";
 import { rampControl, isRampId } from "./ramp-picker.js";
+import { fontControl } from "./fonts.js";
 
 export const pathText = (path) => path.map((p, i) => (i === 0 ? p : typeof p === "number" ? `[${p}]` : `.${p}`)).join("");
 
@@ -12,8 +13,8 @@ export function humanize(key) {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
-/** Every layer a symbology registration lists: its layers, then its basemap's */
-export const symbologyLayers = (spec) => [...(spec?.layers ?? []), ...(spec?.basemap ?? [])];
+/** Every layer a symbology registration lists: its layers, then its basemap's, then its label classes */
+export const symbologyLayers = (spec) => [...(spec?.layers ?? []), ...(spec?.basemap ?? []), ...(spec?.labels ?? [])];
 
 /** "CONFIG.groups[0].color" -> ["CONFIG", "groups", 0, "color"] */
 export function parsePath(text) {
@@ -136,9 +137,11 @@ const decimals = (step) => Math.max(0, (String(step).split(".")[1] || "").length
  * A control for a field definition { type, min, max, step, unit, options }.
  * onInput(value) fires while the value changes, onChange(value) when one
  * change is done (slider released, picker closed, number entered): that's
- * one undo step. Returns { el, set(value), setDisabled(bool) }.
+ * one undo step. Returns { el, set(value), setDisabled(bool) }. ui: the
+ * editor's, for controls that show toasts (font); key: names the field, for
+ * controls that keep state while it's rebuilt (font).
  */
-export function control(def, value, { onInput = () => {}, onChange = () => {} } = {}) {
+export function control(def, value, { onInput = () => {}, onChange = () => {}, ui, key } = {}) {
   const { type } = def;
   const fire = (v, done) => { onInput(v); if (done) onChange(v); };
 
@@ -183,6 +186,44 @@ export function control(def, value, { onInput = () => {}, onChange = () => {} } 
       el: h("div", { class: "ed-control" }, range, num, r.unit ? h("span", { class: "ed-unit" }, r.unit) : null),
       set: show,
       setDisabled(d) { range.disabled = d; num.disabled = d; },
+    };
+  }
+
+  if (type === "font") return fontControl(value, { onInput, onChange, ui, key });   // a CSS font stack
+
+  if (type === "range") {
+    // [low, high]: two thumbs on one track, and a number for each
+    const min = def.min ?? 0, max = def.max ?? 10, step = def.step ?? 0.1;
+    const lo = h("input", { type: "range", class: "ed-range", min, max, step, "aria-label": "From" });
+    const hi = h("input", { type: "range", class: "ed-range", min, max, step, "aria-label": "To" });
+    const nlo = h("input", { type: "number", class: "ed-number ed-number-short", step, min, max, "aria-label": "From" });
+    const nhi = h("input", { type: "number", class: "ed-number ed-number-short", step, min, max, "aria-label": "To" });
+    const track = h("div", { class: "ed-dual" }, lo, hi);
+    const fmt = (v) => +Number(v).toFixed(Math.max(decimals(step), 2));
+    let cur = [min, max];
+    const show = (v) => {
+      cur = [Number(v?.[0] ?? min), Number(v?.[1] ?? max)];
+      lo.value = cur[0]; hi.value = cur[1];
+      nlo.value = fmt(cur[0]); nhi.value = fmt(cur[1]);
+      track.style.setProperty("--lo", (cur[0] - min) / (max - min || 1));
+      track.style.setProperty("--hi", (Math.min(cur[1], max) - min) / (max - min || 1));
+    };
+    show(value);
+    const read = (which) => {
+      let a = Number(lo.value), b = Number(hi.value);
+      if (a > b) { if (which === lo) a = b; else b = a; }
+      return [a, b];
+    };
+    for (const r of [lo, hi]) {
+      r.addEventListener("input", () => { const v = read(r); show(v); fire(v, false); });
+      r.addEventListener("change", () => fire(read(r), true));
+    }
+    nlo.addEventListener("change", () => { if (nlo.value === "") return show(cur); const v = [Math.min(Number(nlo.value), cur[1]), cur[1]]; show(v); fire(v, true); });
+    nhi.addEventListener("change", () => { if (nhi.value === "") return show(cur); const v = [cur[0], Math.max(Number(nhi.value), cur[0])]; show(v); fire(v, true); });
+    return {
+      el: h("div", { class: "ed-control" }, nlo, track, nhi, def.unit ? h("span", { class: "ed-unit" }, def.unit) : null),
+      set: show,
+      setDisabled(d) { for (const e of [lo, hi, nlo, nhi]) e.disabled = d; },
     };
   }
 

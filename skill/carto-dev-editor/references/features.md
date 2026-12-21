@@ -113,6 +113,23 @@ Decide this first for every value a feature adds, and err towards Symbology:
 - The legend draws from the same resolved values (`toSVG` for symbols), so it
   follows edits.
 
+## Labels
+
+- Every kind of label the map draws (place names, feature names) is a label
+  class: a config object under `CONFIG.labels` (`CONFIG.labels.places`),
+  with `classes` nested in it when labels differ by class (ids matching the
+  layer's classes), registered in the Symbology registration's `labels` list.
+  No label look in a layer's own object (`labelColor`, `labelSize`): it goes
+  in the label class.
+- Keys (format at the top of `src/shared/labels.js`, copied beside
+  `resolve.js`): `font`, `fontWeight`, `fontSize`, `color`, `letterSpacing`,
+  `placement`, `zoomRange`, `effects` (halo, drop shadow). Symbology gives
+  them their fields; list only the app's own extras in `props` (a `gap`).
+- Draw with `labelStyle(chain)`, `inZoomRange`, `placeLabel` and `drawLabel`
+  on a 2D canvas over the map, `loadLabelFont(style, redraw)` first; keep
+  the drawn boxes for collisions and for `pick` (a label click returns its
+  label class).
+
 ## Performance
 
 A feature that renders a lot (thousands of features, a big texture, a custom
@@ -134,6 +151,8 @@ user asks.
 - [ ] `settings` has a `refresh` and a `main` list.
 - [ ] Ranged classes use a `breaks` prop on the level above, not `min` and
       `max` on each class.
+- [ ] Labels are label classes under `CONFIG.labels`, registered in
+      `labels` and drawn with the copied `labels.js`.
 - [ ] Every data layer is registered in `symbology`, with its look in its own
       config object; no data-layer values (colours, ramps, sizes, widths,
       opacities of one layer) left in Global settings or in loose top-level

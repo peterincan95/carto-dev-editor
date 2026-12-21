@@ -33,30 +33,34 @@ export const effectLabel = (effect) => effectType(effect?.type)?.label ?? humani
 /**
  * Fields for an effect's settings. keys: which ones (default: all).
  * get() -> the effect as it is now; set(key, value) changes the draft;
- * done(label) after a finished change.
+ * done(label) after a finished change. type: the effect's type, when it
+ * isn't a symbol effect (a label's).
  */
-export function effectFields(effect, { keys, get, set, done, live }) {
-  const t = effectType(effect.type);
+export function effectFields(effect, { keys, get, set, done, live, type }) {
+  const t = type ?? effectType(effect.type);
   if (!t) return [];
   return (keys ?? Object.keys(t.params ?? {})).filter((k) => t.params?.[k]).map((k) => {
     const def = t.params[k];
     const label = def.label ?? humanize(k);
     const ctl = control(def, get()[k] ?? def.default, {
       onInput: (v) => { set(k, v); live(); },
-      onChange: (v) => { set(k, v); live(); done(`${effectLabel(effect).toLowerCase()} ${label.toLowerCase()}`); },
+      onChange: (v) => { set(k, v); live(); done(`${(t.label ?? effectLabel(effect)).toLowerCase()} ${label.toLowerCase()}`); },
     });
     return h("div", { class: "ed-field", "data-path": k }, h("div", { class: "ed-field-head" }, h("span", { class: "ed-field-label" }, label)), ctl.el);
   });
 }
 
-/** The menu of effects for a geometry, with Create new effect last */
-export function openEffectMenu(ui, anchor, geometry, { onPick, onCreate, canCreate }) {
+/**
+ * The menu of effects for a geometry, with Create new effect last. types:
+ * [[id, type]] to list instead of the symbol effects (then no Create new effect).
+ */
+export function openEffectMenu(ui, anchor, geometry, { onPick, onCreate, canCreate, types }) {
   const item = (label, fn, iconName) => h("button", { type: "button", role: "menuitem", class: "ed-menu-item", onclick: () => { close(); fn(); } },
     iconName ? icon(iconName, 14) : null, label);
   const menu = h("div", { class: "ed-menu", role: "menu", "aria-label": "Effects" },
-    effectTypesFor(geometry).map(([id, t]) => item(t.label ?? humanize(id), () => onPick(id))),
-    h("div", { class: "ed-menu-sep", role: "separator" }),
-    canCreate ? item("Create new effect", onCreate, "sparkle") : h("span", { class: "ed-menu-item", "aria-disabled": "true" }, icon("sparkle", 14), "Create new effect"));
+    (types ?? effectTypesFor(geometry)).map(([id, t]) => item(t.label ?? humanize(id), () => onPick(id))),
+    types ? null : h("div", { class: "ed-menu-sep", role: "separator" }),
+    types ? null : canCreate ? item("Create new effect", onCreate, "sparkle") : h("span", { class: "ed-menu-item", "aria-disabled": "true" }, icon("sparkle", 14), "Create new effect"));
   ui.root.append(menu);
   const r = anchor.getBoundingClientRect();
   menu.style.left = `${Math.min(r.left, innerWidth - menu.offsetWidth - 8)}px`;

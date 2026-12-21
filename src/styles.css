@@ -548,6 +548,27 @@ select.ed-input { padding: 4px 6px; }
 .ed-color::-webkit-color-swatch { border: 0; border-radius: 0; }
 .ed-hex { width: 96px; flex: none; }
 .ed-range { flex: 1; min-width: 60px; accent-color: var(--ed-strong); }
+/* A range of two values: two sliders on one track, the part between them filled */
+.ed-dual { position: relative; flex: 1; min-width: 80px; height: 20px; }
+.ed-dual::before, .ed-dual::after { content: ""; position: absolute; top: 50%; height: 4px; margin-top: -2px; border-radius: 2px; pointer-events: none; }
+.ed-dual::before { left: 0; right: 0; background: var(--ed-border); }
+.ed-dual::after { left: calc(8px + var(--lo, 0) * (100% - 16px)); right: calc(8px + (1 - var(--hi, 1)) * (100% - 16px)); background: var(--ed-strong); }
+.ed-dual .ed-range { position: absolute; inset: 0; width: 100%; margin: 0; background: none; pointer-events: none; appearance: none; -webkit-appearance: none; z-index: 1; }
+.ed-dual .ed-range::-webkit-slider-runnable-track { background: none; height: 20px; }
+.ed-dual .ed-range::-moz-range-track { background: none; }
+.ed-dual .ed-range::-webkit-slider-thumb { -webkit-appearance: none; pointer-events: auto; width: 14px; height: 14px; margin-top: 3px; border-radius: 50%; background: var(--ed-strong); border: 2px solid var(--ed-surface); cursor: pointer; }
+.ed-dual .ed-range::-moz-range-thumb { pointer-events: auto; width: 12px; height: 12px; border-radius: 50%; background: var(--ed-strong); border: 2px solid var(--ed-surface); cursor: pointer; }
+.ed-dual .ed-range:focus-visible::-webkit-slider-thumb { outline: 2px solid var(--ed-signal); outline-offset: 1px; }
+.ed-number-short { width: 56px; }
+/* A font field: the first font, in its face; the picker opens under it */
+.ed-font-control { flex-direction: column; align-items: stretch; }
+.ed-font-field { display: flex; align-items: center; justify-content: space-between; gap: 8px; cursor: pointer; text-align: left; }
+.ed-font-field:hover:not(:disabled), .ed-font-field[aria-expanded="true"] { border-color: var(--ed-signal); }
+.ed-font-field:disabled { opacity: 0.45; cursor: not-allowed; }
+.ed-font-field[aria-expanded="true"] svg { transform: rotate(90deg); }
+.ed-font-current { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 14px; }
+/* A label class in the layer list: "Aa" in its font and colour */
+.ed-label-swatch { display: inline-grid; place-items: center; width: 18px; height: 16px; flex: none; border-radius: 2px; font-size: 12px; line-height: 1; }
 .ed-number {
   width: 72px;
   padding: 3px 6px;

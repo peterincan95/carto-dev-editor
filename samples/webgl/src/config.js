@@ -53,6 +53,29 @@ export const CONFIG = {
     ],
   },
 
+  // Labels (labels.js). Zoom here is log2(100 / the camera's distance from
+  // its target): 0 is 100 units away, 1 is 50.
+  labels: {
+    // The sites' names, one class per site class (same ids)
+    sites: {
+      font: 'system-ui, -apple-system, "Segoe UI", sans-serif',   // a CSS font stack
+      fontWeight: 600,          // 100–900
+      fontSize: 12,             // px
+      color: "#f2f2f2",
+      letterSpacing: 0.2,       // px
+      placement: "above",       // from the site: right, left, above, below, above-right... or center
+      zoomRange: [0, 4],        // zoom levels it shows between
+      gap: 3,                   // px between the site's symbol and the label
+      effects: [
+        { type: "halo", width: 2, color: "#15191d", opacity: 0.8, blur: 1 },
+      ],
+      classes: [
+        { id: "base", fontSize: 13 },
+        { id: "outpost", zoomRange: [0.75, 4] },
+      ],
+    },
+  },
+
   // Terrain: the elevation raster, shaded on a colour ramp (heights before exaggeration)
   terrain: {
     colormap: "scm/oleron",

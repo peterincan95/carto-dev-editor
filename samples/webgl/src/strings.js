@@ -31,6 +31,10 @@ export const STRINGS = {
       study: "Study area",
     },
   },
+  labels: {
+    sites: "Site names",
+  },
+  siteName: "{kind} {n}",
   readout: {
     tracks: "Tracks {count}",
     sites: "Sites {count}",

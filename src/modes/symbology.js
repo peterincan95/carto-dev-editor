@@ -47,6 +47,7 @@
 //       },
 //     }],
 //     basemap: [{ ... }],             optional: the basemap's parts, as layers, listed in a Basemap section
+//     labels: [{ ... }],              optional: label classes, listed in a Labels section at the top (below)
 //   });
 //
 // ArcGIS maps: pass the view, and for each registered layer the ArcGIS layer
@@ -104,6 +105,20 @@
 //   evenly spaced, as one undo step. The ramp is kept in the level's
 //   colormap key (rampKey on the layer to change it), and each class's colour
 //   stays editable. The app needs nothing new for this.
+//
+// Labels (src/shared/labels.js, copied into the app): label classes, each a
+// config object with nested classes if needed, entered like layers in the
+// registration's labels list. They get the label settings without listing
+// them: font (the font picker, with the stylesheets' fonts first), weight,
+// size, colour, letter spacing, placement, zoom range, and an effects stack
+// (halo, drop shadow). props adds settings of the app's own or changes one
+// (a narrower zoomRange); own and each children's own default to every label
+// setting plus those. The app draws with labelStyle(chain) and drawLabel().
+//
+//   labels: [{ id: "places", label: "Places", node: CONFIG.labels.places, geometry: "point",
+//              visible: { get, set }, props: { gap: { type: "number", ... } },
+//              children: { key: "classes", setVisible } }],
+//   pick(event) may return { layer: "places", node: labelClass } for a label.
 import { h, icon, iconButton } from "../ui.js";
 import { createConfigAccess, control, humanize, pathText, symbologyLayers } from "../config.js";
 import { effective, deriveOf, OPS } from "../shared/resolve.js";
@@ -118,6 +133,7 @@ import { openSymbolEditor } from "../symbol-editor.js";
 import { BUILT_IN, effectType, newEffect } from "../shared/effects.js";
 import { effectFields, effectLabel, openEffectMenu, createEffectPrompt, projectEffects, duplicateEffect } from "../effects-ui.js";
 import { createVisibility, switchOf } from "../visibility.js";
+import { LABEL_EFFECTS, LABEL_KEYS, labelProps, labelStyle, labelFont, newLabelEffect } from "../shared/labels.js";
 
 const DERIVE_DEFAULT = { lighten: 0.25, scale: 1.25, offset: 1 };
 const DERIVE_RANGE = {
@@ -140,11 +156,24 @@ export const symbologyMode = {
     let view = null;        // what the popup shows: { file, path } of a config node, { live: layer, key } of a live one, or null for the tree
     let popup = null;
 
+    // A labels entry with the label settings filled in (kept, so it stays the same object)
+    const labelEntries = new WeakMap();
+    function labelEntry(entry) {
+      if (labelEntries.has(entry)) return labelEntries.get(entry);
+      const props = { ...labelProps(entry.geometry ?? "point"), ...(entry.props ?? {}) };
+      const extra = Object.keys(entry.props ?? {}).filter((k) => !LABEL_KEYS.includes(k));
+      const fill = (desc) => desc && { ...desc, own: desc.own ?? [...LABEL_KEYS, ...extra], children: fill(desc.children) };
+      const out = { geometry: "point", ...fill(entry), props, isLabels: true };
+      labelEntries.set(entry, out);
+      return out;
+    }
+    const entries = () => [...(spec().layers ?? []), ...(spec().basemap ?? []), ...(spec().labels ?? []).map(labelEntry)];
+
     // ---- the tree, rebuilt from the config objects each time (they change)
     function tree() {
       const out = [];
       const basemap = new Set(spec().basemap ?? []);
-      for (const layer of symbologyLayers(spec())) {
+      for (const layer of entries()) {
         const where = cfg.locate(layer.node);
         if (!where) {
           console.warn(`[dev-editor] symbology layer "${layer.id}": its node isn't in a config module`);
@@ -165,6 +194,7 @@ export const symbologyMode = {
         };
         const root = build(layer.node, layer, where.path, null, layer.label ?? humanize(layer.id));
         root.basemap = basemap.has(layer);
+        root.labels = !!layer.isLabels;
         out.push(root);
       }
       return out;
@@ -209,6 +239,12 @@ export const symbologyMode = {
       return svg;
     };
     // A level with no colour of its own: the geometry's outline, muted
+    // A label class: "Aa" in its font, weight and colour
+    const labelSwatch = (node) => {
+      const st = labelStyle(node.chain, node.layer.derive);
+      const halo = st.effects.find((e) => e.type === "halo" && e.enabled !== false);
+      return h("span", { class: "ed-label-swatch", "aria-hidden": "true", style: `font:${labelFont({ ...st, fontSize: 12 })};color:${st.color};background:${halo?.color ?? "#eeeeee"}` }, "Aa");
+    };
     const blankGeom = (geom, depth) => {
       if (!["point", "line", "polygon"].includes(geom)) return icon(depth ? "dot" : "layers", 14);
       const svg = swatchEl("none", geom);
@@ -467,6 +503,114 @@ export const symbologyMode = {
           fxPrompt?.key === key ? fxPrompt.el : h("div", { class: "ed-actions-row" }, add)) : null);
     }
 
+    // ---- a label class's effects: like a symbol's, from the label effect types
+    function labelEffectsSection(node, prop) {
+      const path = [...node.path, prop];
+      const key = `fx|${node.file}|${pathText(path)}`;
+      const canInherit = inheritable(node, prop);
+      const own = !canInherit || node.obj[prop] !== undefined;
+      const effects = value(node, prop) ?? [];
+      const stored = () => structuredClone(cfg.get(node.file, path));
+      // The list an edit starts from: the level's own, or the one it draws
+      const base = () => structuredClone(cfg.get(node.file, path) ?? value(node, prop) ?? []);
+      const change = (label, fn) => {
+        const from = stored(), to = base();
+        fn(to);
+        cfg.commit(`${node.label} ${label}`, [{ file: node.file, path, from, to }]);
+      };
+      const nameOf = (e) => LABEL_EFFECTS[e.type]?.label ?? humanize(String(e.type));
+      const move = (from, to) => change("reorder effects", (list) => {
+        list.splice(to, 0, list.splice(from, 1)[0]);
+        const was = effects.map((_, i) => folded.has(`${key}|${i}`));
+        was.splice(to, 0, was.splice(from, 1)[0]);
+        was.forEach((f, i) => (f ? folded.add(`${key}|${i}`) : folded.delete(`${key}|${i}`)));
+        localStorage.setItem(FOLD_KEY, JSON.stringify([...folded]));
+      });
+
+      function block(e, i) {
+        const t = LABEL_EFFECTS[e.type];
+        const fkey = `${key}|${i}`;
+        const open = !folded.has(fkey);
+        const off = e.enabled === false;
+        const head = h("div", { class: "ed-effect-head", draggable: String(own) },
+          h("button", { type: "button", class: "ed-effect-fold", "aria-expanded": String(open), onclick: () => toggleFold(fkey) },
+            h("span", { class: "ed-fold" }, icon("next", 12)),
+            h("span", { class: "ed-effect-name" }, nameOf(e)),
+            t ? null : h("span", { class: "ed-tag" }, "unknown")),
+          own ? [
+            iconButton("up", "Move up", () => i > 0 && move(i, i - 1), { disabled: i === 0 }),
+            iconButton(off ? "dot" : "eye", off ? "Switch on" : "Switch off",
+              () => change(`${off ? "switch on" : "switch off"} ${nameOf(e).toLowerCase()}`, (list) => { const { enabled, ...rest } = list[i]; list[i] = off ? rest : { ...rest, enabled: false }; }),
+              { "aria-pressed": String(!off) }),
+            iconButton("x", "Remove effect", () => change(`remove ${nameOf(e).toLowerCase()}`, (list) => { list.splice(i, 1); })),
+          ] : null);
+        head.addEventListener("dragstart", (ev) => { ev.dataTransfer.setData("text/x-label-effect", String(i)); ev.dataTransfer.effectAllowed = "move"; });
+        const el = h("section", { class: "ed-effect", "data-off": off || null }, head);
+        el.addEventListener("dragover", (ev) => { if (ev.dataTransfer.types.includes("text/x-label-effect")) { ev.preventDefault(); el.dataset.drop = ""; } });
+        el.addEventListener("dragleave", () => { delete el.dataset.drop; });
+        el.addEventListener("drop", (ev) => {
+          ev.preventDefault();
+          delete el.dataset.drop;
+          const from = Number(ev.dataTransfer.getData("text/x-label-effect"));
+          if (from !== i) move(from, i);
+        });
+        if (open && t) {
+          let before = stored();
+          const fields = effectFields(e, {
+            type: t,
+            keys: [...new Set([...(t.main ?? []), ...Object.keys(t.params ?? {})])],
+            get: () => (value(node, prop) ?? [])[i] ?? e,
+            set: (k, v) => {
+              const next = base();
+              next[i] = { ...next[i], [k]: v };
+              cfg.set(node.file, path, next);
+            },
+            live: () => cfg.refreshApp(),
+            done: (label) => {
+              const to = stored();
+              cfg.commit(`${node.label} ${label}`, [{ file: node.file, path, from: before, to }]);
+              before = structuredClone(to);
+            },
+          });
+          el.append(h("div", { class: "ed-effect-body", inert: own ? null : "" }, fields));
+        }
+        return el;
+      }
+
+      const add = h("button", { type: "button", class: "ed-btn", "aria-haspopup": "menu" }, icon("plus", 12), " Effect");
+      let menu = null;
+      add.addEventListener("click", () => {
+        if (menu) { menu.close(); menu = null; return; }
+        menu = openEffectMenu(ui, add, geometryOf(node.layer), {
+          types: Object.entries(LABEL_EFFECTS),
+          onPick: (id) => {
+            menu = null;
+            const e = newLabelEffect(id);
+            folded.delete(`${key}|${effects.length}`);
+            change(`add ${nameOf(e).toLowerCase()}`, (list) => { list.push(e); });
+          },
+        });
+      });
+      // Inherit or own, as a property's
+      const setState = (to) => {
+        if (to === (own ? "own" : "inherit")) return;
+        cfg.commit(`${node.label} effects: ${to}`, [{ file: node.file, path, from: stored(), to: to === "own" ? structuredClone(effects) : undefined }]);
+      };
+      const chips = canInherit
+        ? h("div", { class: "ed-seg", role: "group", "aria-label": "Effects: where they come from" },
+          ["inherit", "own"].map((s) => h("button", { type: "button", "aria-pressed": String(s === (own ? "own" : "inherit")), onclick: () => setState(s) }, s)))
+        : null;
+      const open = !folded.has(key);
+      return h("section", { class: "ed-childlist ed-effects", "data-state": own ? "own" : "inherit" },
+        h("div", { class: "ed-field-head" },
+          h("button", { type: "button", class: "ed-section-title ed-childlist-head", "aria-expanded": String(open), onclick: () => toggleFold(key) },
+            h("span", { class: "ed-fold" }, icon("next", 12)), effects.length ? `Effects (${effects.length})` : "Effects"),
+          chips),
+        open ? h("div", { class: "ed-rows" },
+          effects.map(block),
+          own ? h("div", { class: "ed-actions-row" }, add) : fromNote(inheritedFrom(node, prop))) : null);
+    }
+
     // Groups in the layer tree folded away (remembered)
     const FOLD_KEY = "carto-dev-editor:symbology-folded";
     const folded = new Set(JSON.parse(localStorage.getItem(FOLD_KEY) || "[]"));
@@ -625,7 +769,7 @@ export const symbologyMode = {
         const key = nodeKey(node);
         return [
           switched(treeLine(key, depth, node.children.length > 0, h("button", { type: "button", class: "ed-tree-row", onclick: () => show(node) },
-            symbolEl(node) ?? (sw ? swatchEl(sw, geom) : blankGeom(geom, depth)),
+            node.layer.isLabels ? labelSwatch(node) : symbolEl(node) ?? (sw ? swatchEl(sw, geom) : blankGeom(geom, depth)),
             h("span", { class: "ed-tree-label" }, node.label),
             n ? h("span", { class: "ed-tag", title: "Properties this level sets or derives itself" }, `own ${n}`) : null,
             icon("next", 14))), key, node.label, () => show(node)),
@@ -646,9 +790,10 @@ export const symbologyMode = {
       };
       const roots = tree();
       const base = roots.filter((n) => n.basemap);
-      // Sections that fold (remembered): map layers, basemap, other layers. One alone has no heading.
+      // Sections that fold (remembered): labels, map layers, basemap, other layers. One alone has no heading.
       const sections = [
-        ["layers", "Map layers", roots.filter((n) => !n.basemap).flatMap((n) => row(n, 0))],
+        ["labels", "Labels", roots.filter((n) => n.labels).flatMap((n) => row(n, 0))],
+        ["layers", "Map layers", roots.filter((n) => !n.basemap && !n.labels).flatMap((n) => row(n, 0))],
         ["basemap", "Basemap", base.flatMap((n) => row(n, 0))],
         ["live", "Other layers (live only)", live.flatMap((n) => liveRow(n, 0))],
       ].filter(([, , rows]) => rows.length);
@@ -691,13 +836,14 @@ export const symbologyMode = {
       const managed = new Set(breaksAbove.flatMap((p) => breakKeys(node.layer.props[p])));
       const isBreaks = (p) => node.layer.props[p]?.type === "breaks";
       const isScale = (p) => node.layer.props[p]?.type === "scale" && !inheritable(node, p);
-      const fields = own.filter((p) => !reverseKeys.has(p) && p !== sp && !replaced.has(p) && !managed.has(p))
+      const isLabelFx = (p) => node.layer.props[p]?.type === "labelEffects";
+      const fields = own.filter((p) => !reverseKeys.has(p) && p !== sp && !replaced.has(p) && !managed.has(p) && !isLabelFx(p))
         .filter((p) => !isBreaks(p) || node.children.length)
         .map((prop) => (isRamp(prop) ? rampField(node, prop, node.layer.props[prop])
           : isBreaks(prop) ? breaksField(node, prop, node.layer.props[prop])
             : isScale(prop) ? scaleField(node, prop, node.layer.props[prop]) : field(node, prop)));
       // Discrete classes with their own colours: a ramp to set them from
-      const classColours = node.children.length && node.desc.children?.own?.includes("color");
+      const classColours = node.children.length && node.desc.children?.own?.includes("color") && !node.layer.isLabels;
       const autoRamp = classColours && !own.some(isRamp)
         ? rampField(node, node.layer.rampKey ?? "colormap", { type: "colormap", label: "Colour ramp", placeholder: "Set the colours from a ramp" })
         : null;
@@ -715,7 +861,7 @@ export const symbologyMode = {
               const sw = swatchOf(c);
               const n = ownCount(c);
               return h("button", { type: "button", class: "ed-tree-row", onclick: () => show(c) },
-                symbolEl(c) ?? (sw ? swatchEl(sw, geometryOf(c.layer)) : blankGeom(geometryOf(c.layer), 1)),
+                c.layer.isLabels ? labelSwatch(c) : symbolEl(c) ?? (sw ? swatchEl(sw, geometryOf(c.layer)) : blankGeom(geometryOf(c.layer), 1)),
                 h("span", { class: "ed-tree-label" }, c.label),
                 n ? h("span", { class: "ed-tag" }, `own ${n}`) : null,
                 icon("next", 14));
@@ -724,6 +870,7 @@ export const symbologyMode = {
         symbolRow(node),
         effectsSection(node),
         ...fields,
+        ...own.filter(isLabelFx).map((p) => labelEffectsSection(node, p)),
         autoRamp,
       ];
     }
@@ -881,6 +1028,7 @@ export const symbologyMode = {
       const state = !canInherit || node.obj[prop] !== undefined ? "own" : d && node.obj[d.key] !== undefined ? "derive" : "inherit";
 
       const main = control(def, value(node, prop), {
+        ui, key: `${node.file}|${pathText(path)}`,
         onInput: (v) => { cfg.set(node.file, path, v); cfg.refreshApp(); },
         onChange: (v) => {
           cfg.set(node.file, path, start.value);   // back to where it started, so the change is one step from there
@@ -966,13 +1114,13 @@ export const symbologyMode = {
       const node = view && allNodes(tree()).find((n) => pathText(n.path) === pathText(view.path) && n.file === view.file);
       if (view && !node) view = null;
       if (!node) {
-        const count = (spec().layers ?? []).length, base = (spec().basemap ?? []).length;
-        popup.update({ title: "Layers", subtitle: `${count} registered layer${count === 1 ? "" : "s"}${base ? ` · ${base} basemap` : ""}`, body: treeView(), actions: [], keepScroll });
+        const count = (spec().layers ?? []).length, base = (spec().basemap ?? []).length, labels = (spec().labels ?? []).length;
+        popup.update({ title: "Layers", subtitle: `${count} registered layer${count === 1 ? "" : "s"}${base ? ` · ${base} basemap` : ""}${labels ? ` · ${labels} label${labels === 1 ? "" : "s"}` : ""}`, body: treeView(), actions: [], keepScroll });
         syncSwitches();
       } else {
         popup.update({
           title: node.label,
-          subtitle: node.parent ? `${node.layer.label ?? humanize(node.layer.id)} · ${node.file}` : `${node.basemap ? "Basemap" : "Layer"} · ${node.file}`,
+          subtitle: node.parent ? `${node.layer.label ?? humanize(node.layer.id)} · ${node.file}` : `${node.basemap ? "Basemap" : node.labels ? "Labels" : "Layer"} · ${node.file}`,
           body: nodeView(node),
           back: () => show(node.parent),
           keepScroll,

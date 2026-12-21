@@ -33,6 +33,17 @@
         "world"
       ],
       "port": 5184
+    },
+    {
+      "name": "cliwoc-webgl",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "--prefix",
+        "../cliwoc-webgl",
+        "run",
+        "dev"
+      ],
+      "port": 5192
     }
   ]
 }

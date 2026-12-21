@@ -13,6 +13,7 @@ import { rampBytes, rampSteps, rampCss, rampRgbAt, position } from "./ramp.js";
 import { drawMarkers, markerExtent, fillPolygon, strokeLayers, toSVG } from "./symbol.js";
 import { registerEffects, displaceLine } from "./effects.js";
 import { ICONS } from "./icons.js";
+import { labelStyle, inZoomRange, placeLabel, drawLabel, loadLabelFont } from "./labels.js";
 import { EFFECTS } from "./symbol-effects.js";
 
 registerEffects(EFFECTS);   // the effects made in the dev editor
@@ -517,8 +518,55 @@ renderer.setAnimationLoop(() => {
   // The CPU time render() takes, smoothed (for the dev editor's Performance mode)
   const t0 = performance.now();
   renderer.render(scene, camera);
+  drawLabels();
   renderMs += (performance.now() - t0 - renderMs) * 0.1;
 });
+
+// ---------------------------------------------------------------- labels
+
+// Site names, on a 2D canvas over the scene: busiest class first, a label
+// left out where it would overlap one already placed
+const labelCanvas = Object.assign(document.createElement("canvas"), { className: "labels" });
+canvas.after(labelCanvas);
+const labelCtx = labelCanvas.getContext("2d");
+const labels = { shown: true, hidden: new Set(), drawn: [] };   // drawn: [{ cls, box }]
+const labelZoom = () => Math.log2(100 / camera.position.distanceTo(controls.target));
+const siteNames = siteData.map((s) => {
+  const n = siteData.filter((d) => d.cls === s.cls).indexOf(s) + 1;
+  return STRINGS.siteName.replace("{kind}", STRINGS.legend.classes[s.cls]).replace("{n}", n);
+});
+function drawLabels() {
+  const dpr = devicePixelRatio || 1, w = innerWidth, h = innerHeight;
+  if (labelCanvas.width !== Math.round(w * dpr) || labelCanvas.height !== Math.round(h * dpr)) {
+    labelCanvas.width = Math.round(w * dpr);
+    labelCanvas.height = Math.round(h * dpr);
+  }
+  labelCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  labelCtx.clearRect(0, 0, w, h);
+  labels.drawn = [];
+  if (!labels.shown || !layerGroups.sites.visible) return;
+  const L = CONFIG.labels.sites, zoom = labelZoom();
+  const placed = [];
+  for (const cls of L.classes) {
+    const site = CONFIG.sites.classes.find((c) => c.id === cls.id);
+    if (!site || labels.hidden.has(cls) || !siteObjects.find((o) => o.userData.cls === cls.id)?.visible) continue;
+    const style = labelStyle([L, cls]);
+    if (!inZoomRange(style, zoom)) continue;
+    loadLabelFont(style);   // drawn every frame: it shows once loaded
+    const radius = (effective([CONFIG.sites, site], "size") ?? 9) / 2, gap = effective([L, cls], "gap") ?? 3;
+    siteData.forEach((s, i) => {
+      if (s.cls !== cls.id) return;
+      const [sx, sy, sz] = toScreen(s[0], ground(s[0], s[1], 1), s[1]);
+      if (sz >= 1) return;
+      const at = placeLabel(labelCtx, siteNames[i], style, sx, sy, { radius, gap });
+      const b = at.box;
+      if (placed.some((p) => b[0] < p[2] && b[2] > p[0] && b[1] < p[3] && b[3] > p[1])) return;
+      placed.push(b);
+      labels.drawn.push({ cls, box: b });
+      drawLabel(labelCtx, siteNames[i], style, at.x, at.y);
+    });
+  }
+}
 let renderMs = 0;
 
 // Bytes of vertex data and textures the scene holds on the GPU
@@ -556,6 +604,9 @@ const toScreen = (x, y, z) => {
 };
 function pick(event) {
   const px = event.clientX, py = event.clientY;
+  // Labels, over everything
+  const label = labels.drawn.findLast(({ box: b }) => px >= b[0] && px <= b[2] && py >= b[1] && py <= b[3]);
+  if (label) return { layer: "siteLabels", node: label.cls };
   // Sites first: they're drawn on top
   for (const c of layerGroups.sites.visible ? CONFIG.sites.classes : []) {
     if (!siteObjects.find((o) => o.userData.cls === c.id).visible) continue;
@@ -741,6 +792,21 @@ if (import.meta.env.DEV) {
             opacity: { type: "opacity", label: "Fill opacity" },
           },
           own: ["colormap", "scale", "rampMin", "rampMax", "size", "opacity", "outlineColor", "outlineWidth", "outlineOpacity"],
+        },
+      ],
+      labels: [
+        {
+          id: "siteLabels",
+          label: STRINGS.labels.sites,
+          geometry: "point",
+          node: CONFIG.labels.sites,
+          visible: { get: () => labels.shown, set: (v) => { labels.shown = v; } },
+          props: { gap: { type: "number", min: 0, max: 12, step: 0.5, unit: "px" } },
+          children: {
+            key: "classes",
+            label: (c) => STRINGS.legend.classes[c.id],
+            setVisible: (c, on) => { if (on) labels.hidden.delete(c); else labels.hidden.add(c); },
+          },
         },
       ],
       basemap: [

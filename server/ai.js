@@ -28,6 +28,7 @@ import path from "node:path";
 import { COLORMAPS } from "../src/shared/colormaps.js";
 import { RAMP_SCALES } from "../src/shared/ramp.js";
 import { SHAPES, MAX_GRADIENT_STOPS } from "../src/shared/symbol.js";
+import { LABEL_EFFECTS } from "../src/shared/labels.js";
 import { BUILT_IN, PRIMITIVES, checkEffectType, effectId } from "../src/shared/effects.js";
 import { checkBreaks } from "../src/breaks.js";
 import { sameData } from "../src/copy-template.js";
@@ -258,15 +259,17 @@ export function stylePrompt({ instruction, element = {}, rules = [], files = [] 
 
 const RAMP_IDS = COLORMAPS.map((c) => c.id);
 const fmt = (v) => (v === undefined ? "(none)" : JSON.stringify(v));
+// A select's options, as their values ({ value, label } options give their value)
+export const optionValues = (options) => (options ?? []).map((o) => (o && typeof o === "object" ? o.value : o));
 
-const effectLine = ([id, t]) => `${id} ("${t.label}", for ${(t.geometry ?? ["point", "line", "polygon"]).join(", ")}): ${Object.entries(t.params ?? {}).map(([k, d]) => `${k} ${d.type}${d.min != null ? ` ${d.min}–${d.max}` : ""}${d.unit ? ` ${d.unit}` : ""}${d.options ? ` (${d.options.join(" | ")})` : ""}, default ${JSON.stringify(d.default)}`).join("; ")}`;
+const effectLine = ([id, t]) => `${id} ("${t.label}", for ${(t.geometry ?? ["point", "line", "polygon"]).join(", ")}): ${Object.entries(t.params ?? {}).map(([k, d]) => `${k} ${d.type}${d.min != null ? ` ${d.min}–${d.max}` : ""}${d.unit ? ` ${d.unit}` : ""}${d.options ? ` (${optionValues(d.options).join(" | ")})` : ""}, default ${JSON.stringify(d.default)}`).join("; ")}`;
 
 export function symbologyPrompt({ instruction, layer = {}, props = {}, levels = [], icons = [], effects = BUILT_IN }) {
   const types = Object.values(props).map((d) => d.type);
   return [
     block("instruction", instruction),
     block("layer", [`${layer.label ?? ""}`, layer.geometry ? `draws: ${layer.geometry}s` : "", layer.picked ? `picked level: ${layer.picked}` : ""].filter(Boolean).join("\n")),
-    block("properties", Object.entries(props).map(([k, d]) => `${k}: ${d.type}${d.label ? ` ("${d.label}")` : ""}${d.min != null ? `, min ${d.min}` : ""}${d.max != null ? `, max ${d.max}` : ""}${d.step != null ? `, step ${d.step}` : ""}${d.unit ? `, ${d.unit}` : ""}${d.options ? `, one of ${d.options.join(" | ")}` : ""}`).join("\n")),
+    block("properties", Object.entries(props).map(([k, d]) => `${k}: ${d.type}${d.label ? ` ("${d.label}")` : ""}${d.min != null ? `, min ${d.min}` : ""}${d.max != null ? `, max ${d.max}` : ""}${d.step != null ? `, step ${d.step}` : ""}${d.unit ? `, ${d.unit}` : ""}${d.options ? `, one of ${optionValues(d.options).join(" | ")}` : ""}`).join("\n")),
     block("levels", levels.map((l) => [
       `id: ${l.id}`,
       `level: ${l.label} (${l.kind}${l.parent ? `, inside ${l.parent}` : ""})`,
@@ -282,6 +285,10 @@ export function symbologyPrompt({ instruction, layer = {}, props = {}, levels = 
       `in the project: ${icons.filter((i) => i.installed).map((i) => i.id).join(", ") || "(none)"}`,
       `from the libraries (matching the instruction): ${icons.filter((i) => !i.installed).map((i) => `${i.id} (${i.name}${i.category ? `, ${i.category}` : ""})`).join(", ") || "(none)"}`,
     ].join("\n")) : "",
+    types.includes("font") ? block("fonts", "font: a CSS font stack, its first font the one used, ending in a generic family: \"Inter\", system-ui, sans-serif") : "",
+    types.includes("range") ? block("ranges", "range: [low, high], both within its min and max, low ≤ high") : "",
+    types.includes("labelEffects") ? block("label effect types", ["labelEffects: a list of effects drawn under the text in order, each { type, ...its settings, enabled? }",
+      ...Object.entries(LABEL_EFFECTS).map(([id, t]) => `${id} ("${t.label}"): ${Object.entries(t.params).map(([k, d]) => `${k} ${d.type}${d.min != null ? ` ${d.min}–${d.max}` : ""}${d.unit ? ` ${d.unit}` : ""}, default ${JSON.stringify(d.default)}`).join("; ")}`)].join("\n")) : "",
     types.includes("symbol") ? block("effect types", Object.entries(effects).filter(([, t]) => !layer.geometry || !t.geometry || t.geometry.includes(layer.geometry)).map(effectLine).join("\n")) : "",
   ].filter(Boolean).join("\n\n");
 }
@@ -292,7 +299,7 @@ export function settingsPrompt({ instruction, settings = [] }) {
     block("settings", settings.map((s) => [
       `id: ${s.id}`,
       `setting: ${s.label}${s.group ? ` (in ${s.group})` : ""}`,
-      `type: ${s.type}${s.min != null ? `, min ${s.min}` : ""}${s.max != null ? `, max ${s.max}` : ""}${s.step != null ? `, step ${s.step}` : ""}${s.unit ? `, ${s.unit}` : ""}${s.options ? `, one of ${s.options.join(" | ")}` : ""}`,
+      `type: ${s.type}${s.min != null ? `, min ${s.min}` : ""}${s.max != null ? `, max ${s.max}` : ""}${s.step != null ? `, step ${s.step}` : ""}${s.unit ? `, ${s.unit}` : ""}${s.options ? `, one of ${optionValues(s.options).join(" | ")}` : ""}`,
       s.hint ? `comment: ${s.hint}` : "",
       `value: ${fmt(s.value)}`,
     ].filter(Boolean).join("\n")).join("\n\n---\n\n")),
@@ -337,7 +344,16 @@ export function checkValue(def = {}, v, { known = () => false, count, effects = 
     return { value: v };
   }
   if (t === "boolean") return typeof v === "boolean" ? { value: v } : { error: "isn't true or false" };
-  if (t === "select") return (def.options ?? []).includes(v) ? { value: v } : { error: "isn't one of the options" };
+  if (t === "select") return optionValues(def.options).includes(v) ? { value: v } : { error: "isn't one of the options" };
+  if (t === "font") return typeof v === "string" && v.trim() && v.length <= 300 && !/[;{}<>\\]/.test(v) ? { value: v.trim() } : { error: "isn't a font stack" };
+  if (t === "range") {
+    const lo = def.min ?? -Infinity, hi = def.max ?? Infinity;
+    if (!Array.isArray(v) || v.length !== 2 || !v.every((x) => typeof x === "number" && Number.isFinite(x))) return { error: "isn't [low, high]" };
+    if (v[0] > v[1]) return { error: "has its low above its high" };
+    if (v[0] < lo || v[1] > hi) return { error: `is outside ${def.min ?? "…"}–${def.max ?? "…"}` };
+    return { value: v };
+  }
+  if (t === "labelEffects") { const err = checkEffects(v, LABEL_EFFECTS); return err ? { error: err } : { value: v }; }
   if (t === "scale") return (def.options ?? RAMP_SCALES).includes(v) ? { value: v } : { error: "isn't a scale" };
   if (t === "colormap") {
     if (typeof v === "string") return RAMP_IDS.includes(v) ? { value: v } : { error: "isn't a known colour ramp" };

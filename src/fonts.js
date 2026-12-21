@@ -67,6 +67,7 @@ const installedFonts = (fresh) => {
   return installedPromise;
 };
 
+const previewed = new Set();   // families the picker has loaded from Google: not the page's own
 const enc = (family) => encodeURIComponent(family).replace(/%20/g, "+");
 function previewLink(id, href) {
   let link = document.getElementById(id);
@@ -80,11 +81,13 @@ function previewLink(id, href) {
 // Just the letters of each name, for the result list
 function previewNames(families) {
   if (!families.length) return;
+  families.forEach((f) => previewed.add(f));
   const text = [...new Set(families.join(""))].join("");
   previewLink("dev-editor-font-previews", `https://fonts.googleapis.com/css2?${families.map((f) => `family=${enc(f)}`).join("&")}&text=${encodeURIComponent(text)}&display=swap`);
 }
 // The whole family, while it's being tried on the page
 function previewFamily(font) {
+  previewed.add(font.family);
   const vs = font.variants.map((v) => [v.endsWith("i") ? 1 : 0, parseInt(v, 10)]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
   const spec = vs.some(([i]) => i) ? `ital,wght@${vs.map(([i, w]) => `${i},${w}`).join(";")}` : `wght@${vs.map(([, w]) => w).join(";")}`;
   previewLink(`dev-editor-font-${font.family.replace(/\W+/g, "-")}`, `https://fonts.googleapis.com/css2?family=${enc(font.family)}:${spec}&display=swap`);
@@ -94,6 +97,31 @@ function previewFamily(font) {
 function pageFamilies() {
   const out = new Set();
   try { document.fonts.forEach((f) => out.add(f.family.replace(/^["']|["']$/g, ""))); } catch { /* no FontFaceSet */ }
+  for (const f of out) if (f.startsWith("Dev Editor ") || previewed.has(f)) out.delete(f);   // the editor's own
+  return [...out];
+}
+
+// The first font of each stack the page's stylesheets set (font-family and
+// --*font* variables), in the order they're found: the fonts already chosen
+function stylesheetFonts() {
+  const out = new Set();
+  const walk = (rules) => {
+    for (const r of rules) {
+      if (r.cssRules) walk(r.cssRules);
+      if (!r.style || r.selectorText == null) continue;   // style rules only (an @font-face names a font too)
+      for (const prop of r.style) {
+        if (prop !== "font-family" && !(/^--/.test(prop) && /font/i.test(prop))) continue;
+        const value = r.style.getPropertyValue(prop).trim();
+        if (!value || /var\(/.test(value)) continue;
+        const first = parseStack(value).find((n) => !GENERIC.has(n.toLowerCase()));
+        if (first) out.add(first);
+      }
+    }
+  };
+  for (const sheet of document.styleSheets) {
+    if (sheet.ownerNode?.hasAttribute?.("data-dev-editor")) continue;
+    try { walk(sheet.cssRules); } catch { /* another origin's sheet */ }
+  }
   return [...out];
 }
 
@@ -105,8 +133,11 @@ const variantLabel = (v) => `${parseInt(v, 10)}${v.endsWith("i") ? " italic" : "
  * property's), not declarations. refresh() after the text was typed.
  * chips: false hides the row of buttons; toggle() opens and closes the picker
  * for the first stack instead, and onToggle(open) hears about it.
+ * memo: an object kept between strips for the same value (one that's rebuilt
+ * after each change), so the picker stays open with its search and the font
+ * to install; reopen() opens it again when it was open.
  */
-export function fontStrip({ getText, replace, ui, whole = false, name = "font", chips = true, onToggle = () => {} }) {
+export function fontStrip({ getText, replace, ui, whole = false, name = "font", chips = true, onToggle = () => {}, memo = {} }) {
   const row = h("div", { class: "ed-fonts" });
   const panel = h("div", { class: "ed-font-panel", hidden: true });
   panel.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.stopPropagation(); close(); } });
@@ -137,6 +168,8 @@ export function fontStrip({ getText, replace, ui, whole = false, name = "font", 
   function close() {
     const was = openIndex >= 0;
     openIndex = -1;
+    memo.open = false;
+    memo.chosen = null;
     panel.hidden = true;
     panel.replaceChildren();
     refresh();
@@ -156,7 +189,7 @@ export function fontStrip({ getText, replace, ui, whole = false, name = "font", 
     refresh();
   }
 
-  let query = "", category = "", shownFor = null, chosen = null;
+  let query = memo.query ?? "", category = memo.category ?? "", shownFor = null, chosen = null;
   const stackEl = h("div", { class: "ed-font-stack" });
   const results = h("div", { class: "ed-font-results", role: "listbox", "aria-label": "Fonts" });
   const installBox = h("div", { class: "ed-font-install", hidden: true });
@@ -184,7 +217,7 @@ export function fontStrip({ getText, replace, ui, whole = false, name = "font", 
     }
     if (font.google) previewFamily(font);
     setStack(next);
-    chosen = font.google ? font : null;
+    chosen = memo.chosen = font.google ? font : null;
     renderInstall();
   }
 
@@ -234,8 +267,9 @@ export function fontStrip({ getText, replace, ui, whole = false, name = "font", 
     const token = (shownFor = {});
     const q = query.trim().toLowerCase();
     const installed = await installedFonts();
-    const project = [...new Set([...installed, ...pageFamilies()])].filter((f) => !q || f.toLowerCase().includes(q));
-    const system = SYSTEM.filter((f) => !project.includes(f) && (!q || f.toLowerCase().includes(q)));
+    const used = stylesheetFonts().filter((f) => !q || f.toLowerCase().includes(q));
+    const project = [...new Set([...installed, ...pageFamilies()])].filter((f) => !used.includes(f) && (!q || f.toLowerCase().includes(q)));
+    const system = SYSTEM.filter((f) => !used.includes(f) && !project.includes(f) && (!q || f.toLowerCase().includes(q)));
     let google = [];
     let error = null;
     try {
@@ -253,40 +287,43 @@ export function fontStrip({ getText, replace, ui, whole = false, name = "font", 
       h("button", { type: "button", class: "ed-icon-btn ed-font-add", title: `Add ${font.family} as a fallback`, "aria-label": `Add ${font.family} as a fallback`, onclick: () => pick(font, true) }, icon("plus", 14)));
     const section = (title, rows) => (rows.length ? [h("div", { class: "ed-font-section" }, title), ...rows] : []);
     const typed = query.trim();
-    const exact = typed && [...project, ...system, ...google.map((f) => f.family)].some((f) => f.toLowerCase() === typed.toLowerCase());
+    const exact = typed && [...used, ...project, ...system, ...google.map((f) => f.family)].some((f) => f.toLowerCase() === typed.toLowerCase());
 
     results.replaceChildren(...[
       ...(typed && !exact ? [h("div", { class: "ed-font-row" },
         h("button", { type: "button", class: "ed-font-pick", onclick: () => pick({ family: typed }) }, `Use “${typed}”`),
         h("span", { class: "ed-row-meta" }, "as typed"))] : []),
+      ...section("Used in stylesheets", used.map((f) => resultRow(byName.get(f) ? { ...byName.get(f), google: !installed.includes(f) && !pageFamilies().includes(f) } : { family: f }, installed.includes(f) ? "installed" : "stylesheet"))),
       ...section("In this project", project.map((f) => resultRow(byName.get(f) ? { ...byName.get(f), google: false } : { family: f }, installed.includes(f) ? "installed" : "loaded by the page"))),
       ...(category ? [] : section("System", system.map((f) => resultRow({ family: f }, GENERIC.has(f.toLowerCase()) ? "generic" : "system")))),
       ...section(`Google Fonts${google.length > PAGE ? ` (${PAGE} of ${google.length})` : google.length ? ` (${google.length})` : ""}`,
         page.map((f) => resultRow({ ...f, google: !installed.includes(f.family) }, `${f.category.toLowerCase()} · ${f.variants.length} style${f.variants.length === 1 ? "" : "s"}${installed.includes(f.family) ? " · installed" : ""}`))),
       error ? h("p", { class: "ed-note" }, `${error} Project and system fonts still work.`) : null,
-      !project.length && !system.length && !page.length && !typed ? h("p", { class: "ed-note" }, "No fonts match.") : null,
+      !used.length && !project.length && !system.length && !page.length && !typed ? h("p", { class: "ed-note" }, "No fonts match.") : null,
     ].filter(Boolean));
   }
 
-  function openPicker(i) {
+  function openPicker(i, again = false) {
     openIndex = i;
-    chosen = null;
+    memo.open = true;
+    chosen = again ? memo.chosen ?? null : (memo.chosen = null);
     const search = h("input", { class: "ed-input", type: "search", placeholder: "Search fonts", "aria-label": "Search fonts", value: query });
     let timer = 0;
-    search.addEventListener("input", () => { query = search.value; clearTimeout(timer); timer = setTimeout(renderResults, 120); });
+    search.addEventListener("input", () => { query = memo.query = search.value; clearTimeout(timer); timer = setTimeout(renderResults, 120); });
     const cat = h("select", { class: "ed-input ed-font-cat", "aria-label": "Category" },
       h("option", { value: "" }, "All categories"), CATEGORIES.map((c) => h("option", { value: c, selected: c === category || null }, c)));
-    cat.addEventListener("change", () => { category = cat.value; renderResults(); });
+    cat.addEventListener("change", () => { category = memo.category = cat.value; renderResults(); });
     panel.hidden = false;
     panel.replaceChildren(
       h("div", { class: "ed-var-head" }, h("span", { class: "ed-var-name" }, items[i].prop), h("span", { class: "ed-note" }, "click a font to put it first"), iconButton("x", "Close", close)),
       stackEl, h("div", { class: "ed-font-search" }, search, cat), installBox, results);
     renderStack();
     installBox.hidden = true;
+    if (chosen) renderInstall();
     results.replaceChildren(h("p", { class: "ed-note" }, "Loading fonts…"));
     renderResults();
     refresh();
-    search.focus();
+    search.focus({ preventScroll: again });
     onToggle(true);
   }
 
@@ -294,10 +331,54 @@ export function fontStrip({ getText, replace, ui, whole = false, name = "font", 
   return {
     el: h("div", {}, row, panel),
     refresh,
+    reopen() {
+      refresh();
+      if (memo.open && items.length) openPicker(0, true);
+    },
     toggle() {
       if (openIndex >= 0) return close();
       refresh();
       if (items.length) openPicker(0);
     },
+  };
+}
+
+/**
+ * A font stack as a field (Symbology's font type): a button in the first
+ * font's face that opens the picker. Each pick is one finished change. key:
+ * names the field, so its picker stays open when it's rebuilt after a change.
+ * Returns { el, set(value), setDisabled(bool) }, like config.js's controls.
+ */
+const fontMemos = new Map();   // a font field's picker state, by key, kept while the field is rebuilt
+
+export function fontControl(value, { onInput = () => {}, onChange = () => {}, ui, key } = {}) {
+  let current = String(value ?? "");
+  const face = h("span", { class: "ed-font-current" });
+  const button = h("button", { type: "button", class: "ed-input ed-font-field", "aria-haspopup": "dialog" }, face, icon("next", 12));
+  const strip = fontStrip({
+    ui, whole: true, chips: false, name: "font",
+    getText: () => current,
+    replace: (start, end, text) => {
+      current = current.slice(0, start) + text + current.slice(end);
+      show();
+      onInput(current);
+      onChange(current);
+    },
+    onToggle: (open) => button.setAttribute("aria-expanded", String(open)),
+    memo: key ? fontMemos.get(key) ?? fontMemos.set(key, {}).get(key) : {},
+  });
+  function show() {
+    const first = parseStack(current)[0] ?? "";
+    face.textContent = first || "—";
+    face.style.fontFamily = current;
+    button.title = current;
+  }
+  show();
+  button.addEventListener("click", () => strip.toggle());
+  strip.reopen();
+  return {
+    el: h("div", { class: "ed-control ed-font-control" }, button, strip.el),
+    set(v) { current = String(v ?? ""); show(); strip.refresh(); },
+    setDisabled(d) { button.disabled = d; },
   };
 }
