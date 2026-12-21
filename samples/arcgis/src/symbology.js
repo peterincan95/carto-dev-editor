@@ -9,6 +9,7 @@ import { toCIM, toSVG } from "./symbol.js";
 import { ICONS } from "./icons.js";
 import { registerEffects } from "./effects.js";
 import { EFFECTS } from "./symbol-effects.js";
+import { labelStyle, toLabelClass, arcgisLabelEntry } from "./labels.js";
 
 registerEffects(EFFECTS);   // the effects made in the dev editor
 
@@ -55,6 +56,27 @@ export function pointRenderer() {
       })),
     })),
   };
+}
+
+/** Names for the places, "Trailheads 3", numbered within each class */
+export function namePlaces(features) {
+  const count = {};
+  for (const f of features) {
+    const n = (count[f.attributes.cls] = (count[f.attributes.cls] ?? 0) + 1);
+    f.attributes.name = STRINGS.placeName.replace("{kind}", STRINGS.legend.classes[f.attributes.cls]).replace("{n}", n);
+  }
+  return features;
+}
+
+// Label classes switched off in the dev editor
+export const hiddenLabels = new Set();
+
+/** The places' labelingInfo: one ArcGIS label class per label class (a group of places) */
+export function placeLabels(scene = false) {
+  const L = CONFIG.labels.places;
+  return L.classes.filter((c) => !hiddenLabels.has(c)).map((c) => toLabelClass(labelStyle([L, c]), {
+    expression: "$feature.name", where: `group = '${c.id}'`, scene,
+  }));
 }
 
 /** A zone class's label, from its range */
@@ -169,6 +191,23 @@ const rampProps = (min, max, step, unit) => ({
   rampMin: { type: "number", min, max, step, unit, label: "Ramp start" },
   rampMax: { type: "number", min, max, step, unit, label: "Ramp end" },
 });
+
+/** The label classes as the dev editor's Symbology mode sees them; refresh() redraws */
+export function editorLabels(pointsLayer, refresh, scene = false) {
+  return [{
+    id: "placeLabels",
+    label: STRINGS.legend.labelsHeading,
+    geometry: "point",
+    node: CONFIG.labels.places,
+    ...arcgisLabelEntry({ scene }),
+    visible: { get: () => pointsLayer.labelsVisible, set: (v) => { pointsLayer.labelsVisible = v; } },
+    children: {
+      key: "classes",
+      label: (c) => STRINGS.legend.groups[c.id],
+      setVisible: (c, on) => { if (on) hiddenLabels.delete(c); else hiddenLabels.add(c); refresh(); },
+    },
+  }];
+}
 
 /** The layers as the dev editor's Symbology mode sees them (all but points are optional: the 3D scene has only points) */
 export function editorLayers(pointsLayer, zonesLayer, parcelsLayer, elevationLayer, districtsLayer) {

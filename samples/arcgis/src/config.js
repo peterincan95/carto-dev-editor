@@ -19,6 +19,28 @@ export const CONFIG = {
     ],
   },
 
+  // Labels (labels.js), drawn by ArcGIS: regular or bold, one halo without
+  // blur, and on the 2D map only the fonts ArcGIS has (the nearest is used).
+  labels: {
+    // The places' names, one class per group of places (same ids)
+    places: {
+      font: '"Noto Sans", system-ui, sans-serif',   // a CSS font stack
+      fontWeight: 400,      // 400 regular or 700 bold
+      fontSize: 11,         // px
+      color: "#2b2b2b",
+      placement: "right",   // from the place: right, left, above, below, above-right... or center
+      zoomRange: [12, 22],  // zoom levels it shows between
+      effects: [
+        { type: "halo", width: 1.5, color: "#ffffff", opacity: 0.9 },
+      ],
+      classes: [
+        { id: "alpha" },
+        { id: "beta", fontWeight: 700 },
+        { id: "gamma", zoomRange: [13, 22] },
+      ],
+    },
+  },
+
   // Zones: a grid of cells shaded by canopy cover (class breaks, in %)
   zones: {
     opacity: 0.45,

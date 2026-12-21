@@ -31,7 +31,10 @@ export const STRINGS = {
     elevationHeading: "Elevation",
     districtsHeading: "Zoning districts",
     districts: { d1: "Residential", d2: "Industrial", d3: "Open space" },
+    labelsHeading: "Place names",
   },
+  // A place's name on the map, from its class
+  placeName: "{kind} {n}",
   notice: "Sample data only: these places and canopy figures are made up for testing.",
   controls: {
     reset: "Reset view",

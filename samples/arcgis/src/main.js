@@ -13,7 +13,7 @@ import { setRich } from "./rich.js";
 import { CONFIG } from "./config.js";
 import { basemapOf, showsBasemap } from "./basemap.js";
 import { makePoints, makeZones, makeParcels, makeElevation, makeDistricts } from "./data.js";
-import { symbolSvg, pointClasses, pointRenderer, zoneClasses, zoneRenderer, parcelRenderer, paintElevation, rampLegend, editorLayers, districtClasses, districtRenderer } from "./symbology.js";
+import { symbolSvg, pointClasses, pointRenderer, zoneClasses, zoneRenderer, parcelRenderer, paintElevation, rampLegend, editorLayers, editorLabels, districtClasses, districtRenderer, namePlaces, placeLabels } from "./symbology.js";
 
 // ---------------------------------------------------------------- copy
 
@@ -136,12 +136,13 @@ const elevationLayer = new MediaLayer({ title: "Elevation", source: [elevationIm
 
 const pointsLayer = new FeatureLayer({
   title: "Points",
-  source: makePoints(CONFIG.center, CONFIG.points.groups).map((p) => new Graphic(p)),
+  source: namePlaces(makePoints(CONFIG.center, CONFIG.points.groups)).map((p) => new Graphic(p)),
   objectIdField: "oid",
   geometryType: "point",
   spatialReference: { wkid: 4326 },
-  fields: fields([{ name: "group", type: "string" }, { name: "cls", type: "string" }]),
+  fields: fields([{ name: "group", type: "string" }, { name: "cls", type: "string" }, { name: "name", type: "string" }]),
   renderer: pointRenderer(),
+  labelingInfo: placeLabels(),
 });
 
 // What each layer is drawn with now, taken as they're built: the dev editor may
@@ -168,7 +169,7 @@ function looks() {
   const { opacity: _, ...ramp } = CONFIG.elevation;
   return [
     [pointsLayer, pointRenderer()], [zonesLayer, zoneRenderer()], [districtsLayer, districtRenderer()],
-    [parcelsLayer, parcelRenderer()], [elevationLayer, ramp],
+    [parcelsLayer, parcelRenderer()], [elevationLayer, ramp], ["labels", placeLabels()],
   ];
 }
 
@@ -178,6 +179,7 @@ export function refreshSymbology() {
     const now = JSON.stringify(look);
     if (drawn.get(layer) === now) continue;
     drawn.set(layer, now);
+    if (layer === "labels") { pointsLayer.labelingInfo = look; continue; }
     if (layer !== elevationLayer) { layer.renderer = look; continue; }
     // Repaint the raster in place: a new element would leave a gap until ArcGIS has loaded it.
     // ArcGIS keeps an element's first picture, but takes it again, in the same frame, when animationOptions is set
@@ -195,7 +197,11 @@ function refreshScene() {
 // The dev editor (dev server only: none of this reaches a build)
 if (import.meta.env.DEV) {
   import("carto-dev-editor").then(({ editor }) => {
-    editor.register("symbology", { refresh: refreshSymbology, view: mapEl.view, layers: editorLayers(pointsLayer, zonesLayer, parcelsLayer, elevationLayer, districtsLayer) });
+    editor.register("symbology", {
+      refresh: refreshSymbology, view: mapEl.view,
+      layers: editorLayers(pointsLayer, zonesLayer, parcelsLayer, elevationLayer, districtsLayer),
+      labels: editorLabels(pointsLayer, refreshSymbology),
+    });
     editor.register("performance", {
       stats: () => ({
         "Map updating": mapEl.view.updating ? "yes" : "no",

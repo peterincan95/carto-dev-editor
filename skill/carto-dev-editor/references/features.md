@@ -129,6 +129,12 @@ Decide this first for every value a feature adds, and err towards Symbology:
   on a 2D canvas over the map, `loadLabelFont(style, redraw)` first; keep
   the drawn boxes for collisions and for `pick` (a label click returns its
   label class).
+- ArcGIS: ArcGIS draws the labels. Set the layer's `labelingInfo` to
+  `toLabelClass(labelStyle([top, cls]), { expression, where, scene })` per
+  class (`where` picks the class's features), again in `refresh()`, and
+  spread `arcgisLabelEntry({ scene })` into the entry: it narrows the fields
+  to what ArcGIS draws. Hiding a class drops its label class
+  (`samples/arcgis/src/symbology.js`).
 
 ## Performance
 

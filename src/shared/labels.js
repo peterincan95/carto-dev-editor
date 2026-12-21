@@ -28,6 +28,12 @@
 //
 // Effects are drawn in list order, under the text. A font that isn't loaded
 // yet draws in a fallback: loadLabelFont(style, redraw) loads it and redraws.
+//
+// ArcGIS: toLabelClass(style, { expression, where }) gives a layer's
+// labelingInfo entry (scene: true for a SceneView). ArcGIS draws less:
+// regular or bold, one halo without blur, no letter spacing or drop shadow,
+// and a 2D map only the fonts on its font server (arcgisFont picks the
+// nearest). ARCGIS_LABELS has the registration keys that offer just that.
 import { effective } from "./resolve.js";
 
 /** The label effects, with their settings as field definitions (Symbology's props) */
@@ -164,4 +170,88 @@ export function drawLabel(ctx, text, style, x, y) {
   ctx.fillStyle = style.color ?? "#333333";
   ctx.fillText(text, x, y);
   ctx.restore();
+}
+
+// ---- ArcGIS
+
+/** '"Inter", system-ui, sans-serif' -> ["Inter", "system-ui", "sans-serif"] */
+export const fontNames = (stack) => String(stack ?? "").split(",").map((n) => n.trim().replace(/^["']|["']$/g, "")).filter(Boolean);
+
+// The fonts on ArcGIS's font server that 2D maps draw labels with: those with a bold, and those without
+const ARCGIS_BOLD = ["Alegreya", "Arial", "Arial Unicode MS", "Avenir Next LT Pro", "Inter", "Josefin Slab", "Merriweather", "Montserrat",
+  "Noto Sans", "Noto Serif", "Old Standard TT", "Orbitron", "Oswald", "Playfair Display", "Roboto", "Ubuntu", "Ubuntu Mono"];
+const ARCGIS_REGULAR = ["Abril Fatface", "Belleza", "Pacifico", "Special Elite"];
+export const ARCGIS_FONTS = [...ARCGIS_BOLD, ...ARCGIS_REGULAR].sort();
+
+/** The ArcGIS font a 2D map draws a stack with: its first font ArcGIS has, else one for its generic family */
+export function arcgisFont(stack) {
+  const names = fontNames(stack);
+  for (const n of names) {
+    const hit = ARCGIS_FONTS.find((f) => f.toLowerCase() === n.toLowerCase().replace(/ variable$/, ""));
+    if (hit) return hit;
+  }
+  const generic = names.map((n) => n.toLowerCase());
+  return generic.includes("serif") ? "Noto Serif" : generic.includes("monospace") ? "Ubuntu Mono" : "Noto Sans";
+}
+
+const scaleAt = (zoom) => 591657527.591555 / 2 ** zoom;   // Web Mercator, at 96 dpi
+const rgba = (hex, a = 1) => {
+  const n = parseInt(String(hex ?? "#000000").slice(1, 7), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255, a];
+};
+const PLACEMENT_ARCGIS = {
+  right: "center-right", left: "center-left", above: "above-center", below: "below-center",
+  "above-right": "above-right", "above-left": "above-left", "below-right": "below-right", "below-left": "below-left", center: "center-center",
+};
+
+/**
+ * A label class as an ArcGIS LabelClass (autocast JSON). expression: its
+ * Arcade text ("$feature.name"); where: an SQL filter for its features;
+ * geometry: what the layer draws; scene: for a SceneView (its fonts are the
+ * browser's, so any stack works there).
+ */
+export function toLabelClass(style, { expression, where, geometry = "point", scene = false } = {}) {
+  const pt = (px) => px * 0.75;   // ArcGIS text sizes are in points
+  const halo = (style.effects ?? []).find((e) => e.type === "halo" && e.enabled !== false && e.width > 0);
+  const family = scene ? fontNames(style.font)[0] ?? "sans-serif" : arcgisFont(style.font);
+  const bold = (style.fontWeight ?? 400) >= 600 && (scene || !ARCGIS_REGULAR.includes(family));
+  const font = { family, size: pt(style.fontSize ?? 12), weight: bold ? "bold" : "normal" };
+  const [lo, hi] = style.zoomRange ?? [0, 99];
+  const placement = geometry === "point" ? PLACEMENT_ARCGIS[style.placement] ?? "center-right"
+    : geometry === "line" ? { along: "center-along", above: "above-along", below: "below-along" }[style.placement] ?? "center-along"
+      : "always-horizontal";
+  const symbol = scene
+    ? {
+      type: "label-3d",
+      symbolLayers: [{
+        type: "text", material: { color: rgba(style.color) }, size: font.size, font: { family, weight: font.weight },
+        ...(halo ? { halo: { color: rgba(halo.color, halo.opacity ?? 1), size: pt(halo.width) } } : {}),
+      }],
+    }
+    : {
+      type: "text", color: rgba(style.color), font,
+      ...(halo ? { haloColor: rgba(halo.color, halo.opacity ?? 1), haloSize: pt(halo.width) } : {}),
+    };
+  return {
+    labelExpressionInfo: { expression },
+    ...(where ? { where } : {}),
+    labelPlacement: placement,
+    minScale: lo > 0 ? scaleAt(lo) : 0,
+    maxScale: hi < 22 ? scaleAt(hi) : 0,   // 22, the slider's end: no limit
+    symbol,
+  };
+}
+
+/**
+ * Registration keys for a label entry drawn by ArcGIS: only the settings it
+ * draws, weights it has, and a halo without blur. fontAs: the font a 2D map
+ * draws (scene: false), shown beside the font.
+ */
+export function arcgisLabelEntry({ scene = false } = {}) {
+  return {
+    own: ["font", "fontWeight", "fontSize", "color", "placement", "zoomRange", "effects"],
+    props: { fontWeight: { type: "select", options: [{ value: 400, label: "Regular" }, { value: 700, label: "Bold" }], label: "Weight" } },
+    effectTypes: { halo: ["width", "color", "opacity"] },
+    ...(scene ? {} : { fontAs: arcgisFont }),
+  };
 }

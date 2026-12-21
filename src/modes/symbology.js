@@ -112,8 +112,12 @@
 // them: font (the font picker, with the stylesheets' fonts first), weight,
 // size, colour, letter spacing, placement, zoom range, and an effects stack
 // (halo, drop shadow). props adds settings of the app's own or changes one
-// (a narrower zoomRange); own and each children's own default to every label
-// setting plus those. The app draws with labelStyle(chain) and drawLabel().
+// (a narrower zoomRange); own defaults to every label setting plus those, and
+// each children's own to the entry's. The app draws with labelStyle(chain)
+// and drawLabel(). A renderer that draws less (ArcGIS: arcgisLabelEntry()
+// in labels.js gives these) lists fewer settings in own, and:
+//   effectTypes: { halo: ["width", "color", "opacity"] }   the effects and settings it draws
+//   fontAs: (stack) => family                             the font it draws a stack with, shown when it differs
 //
 //   labels: [{ id: "places", label: "Places", node: CONFIG.labels.places, geometry: "point",
 //              visible: { get, set }, props: { gap: { type: "number", ... } },
@@ -162,7 +166,8 @@ export const symbologyMode = {
       if (labelEntries.has(entry)) return labelEntries.get(entry);
       const props = { ...labelProps(entry.geometry ?? "point"), ...(entry.props ?? {}) };
       const extra = Object.keys(entry.props ?? {}).filter((k) => !LABEL_KEYS.includes(k));
-      const fill = (desc) => desc && { ...desc, own: desc.own ?? [...LABEL_KEYS, ...extra], children: fill(desc.children) };
+      const own = entry.own ?? [...LABEL_KEYS, ...extra];
+      const fill = (desc) => desc && { ...desc, own: desc.own ?? own, children: fill(desc.children) };
       const out = { geometry: "point", ...fill(entry), props, isLabels: true };
       labelEntries.set(entry, out);
       return out;
@@ -527,8 +532,16 @@ export const symbologyMode = {
         localStorage.setItem(FOLD_KEY, JSON.stringify([...folded]));
       });
 
+      // The effects the renderer draws, each with the settings it draws (all, without effectTypes)
+      const allowed = node.layer.effectTypes;
+      const typeOf = (id) => {
+        const t = LABEL_EFFECTS[id];
+        if (!t || !allowed) return t;
+        if (!allowed[id]) return null;
+        return { ...t, params: Object.fromEntries(Object.entries(t.params).filter(([k]) => allowed[id].includes(k))), main: (t.main ?? []).filter((k) => allowed[id].includes(k)) };
+      };
       function block(e, i) {
-        const t = LABEL_EFFECTS[e.type];
+        const t = typeOf(e.type);
         const fkey = `${key}|${i}`;
         const open = !folded.has(fkey);
         const off = e.enabled === false;
@@ -536,7 +549,7 @@ export const symbologyMode = {
           h("button", { type: "button", class: "ed-effect-fold", "aria-expanded": String(open), onclick: () => toggleFold(fkey) },
             h("span", { class: "ed-fold" }, icon("next", 12)),
             h("span", { class: "ed-effect-name" }, nameOf(e)),
-            t ? null : h("span", { class: "ed-tag" }, "unknown")),
+            t ? null : h("span", { class: "ed-tag" }, LABEL_EFFECTS[e.type] ? "not drawn" : "unknown")),
           own ? [
             iconButton("up", "Move up", () => i > 0 && move(i, i - 1), { disabled: i === 0 }),
             iconButton(off ? "dot" : "eye", off ? "Switch on" : "Switch off",
@@ -582,10 +595,11 @@ export const symbologyMode = {
       add.addEventListener("click", () => {
         if (menu) { menu.close(); menu = null; return; }
         menu = openEffectMenu(ui, add, geometryOf(node.layer), {
-          types: Object.entries(LABEL_EFFECTS),
+          types: Object.keys(LABEL_EFFECTS).map((id) => [id, typeOf(id)]).filter(([, t]) => t),
           onPick: (id) => {
             menu = null;
             const e = newLabelEffect(id);
+            for (const k of Object.keys(e)) if (k !== "type" && !typeOf(id).params[k]) delete e[k];
             folded.delete(`${key}|${effects.length}`);
             change(`add ${nameOf(e).toLowerCase()}`, (list) => { list.push(e); });
           },
@@ -1085,8 +1099,12 @@ export const symbologyMode = {
           }, s)))
         : null;
 
+      // A font the renderer draws as another (ArcGIS's 2D fonts)
+      const drawnAs = def.type === "font" && node.layer.fontAs ? node.layer.fontAs(value(node, prop)) : null;
+      const first = String(value(node, prop) ?? "").split(",")[0].trim().replace(/^["']|["']$/g, "");
+      const asTag = drawnAs && drawnAs.toLowerCase() !== first.toLowerCase() ? h("span", { class: "ed-tag" }, `drawn as ${drawnAs}`) : null;
       return h("div", { class: "ed-field", "data-state": state },
-        h("div", { class: "ed-field-head" }, h("span", { class: "ed-field-label", title: `${pathText(path)} in ${node.file}` }, label), chips),
+        h("div", { class: "ed-field-head" }, h("span", { class: "ed-field-label", title: `${pathText(path)} in ${node.file}` }, label), asTag, chips),
         main.el,
         deriveCtl ? h("div", { class: "ed-derive" }, h("span", { class: "ed-note" }, (DERIVE_RANGE[d.op] ?? {}).label ?? d.op), deriveCtl.el) : null,
         state === "inherit" ? fromNote(inheritedFrom(node, prop)) : null);

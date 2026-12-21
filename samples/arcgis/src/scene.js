@@ -8,7 +8,7 @@ import { setRich } from "./rich.js";
 import { CONFIG } from "./config.js";
 import { basemapOf, showsBasemap } from "./basemap.js";
 import { makePoints } from "./data.js";
-import { symbolSvg, pointClasses, pointRenderer, editorLayers } from "./symbology.js";
+import { symbolSvg, pointClasses, pointRenderer, editorLayers, editorLabels, namePlaces, placeLabels } from "./symbology.js";
 
 // ---------------------------------------------------------------- copy
 
@@ -50,12 +50,13 @@ sceneEl.camera = { position: { longitude: S.camera.position[0], latitude: S.came
 
 const pointsLayer = new FeatureLayer({
   title: "Points",
-  source: makePoints(CONFIG.center, CONFIG.points.groups).map((p) => new Graphic(p)),
+  source: namePlaces(makePoints(CONFIG.center, CONFIG.points.groups)).map((p) => new Graphic(p)),
   objectIdField: "oid",
   geometryType: "point",
   spatialReference: { wkid: 4326 },
-  fields: [{ name: "oid", type: "oid" }, { name: "group", type: "string" }, { name: "cls", type: "string" }],
+  fields: [{ name: "oid", type: "oid" }, { name: "group", type: "string" }, { name: "cls", type: "string" }, { name: "name", type: "string" }],
   renderer: pointRenderer(),
+  labelingInfo: placeLabels(true),
   elevationInfo: { mode: "relative-to-ground", offset: S.pointHeight },
 });
 
@@ -76,8 +77,11 @@ function applyEnvironment() {
     : { type: S.weather, cloudCover: S.cloudCover };
 }
 
+let labelsDrawn = JSON.stringify(placeLabels(true));
 function refreshSymbology() {
   pointsLayer.renderer = pointRenderer();
+  const labels = placeLabels(true), now = JSON.stringify(labels);
+  if (now !== labelsDrawn) { labelsDrawn = now; pointsLayer.labelingInfo = labels; }
   renderLegend();
 }
 
@@ -90,7 +94,7 @@ function refreshScene() {
 // The dev editor (dev server only: none of this reaches a build)
 if (import.meta.env.DEV) {
   import("carto-dev-editor").then(({ editor }) => {
-    editor.register("symbology", { refresh: refreshSymbology, view: sceneEl.view, layers: editorLayers(pointsLayer) });
+    editor.register("symbology", { refresh: refreshSymbology, view: sceneEl.view, layers: editorLayers(pointsLayer), labels: editorLabels(pointsLayer, refreshSymbology, true) });
     editor.register("settings", {
       refresh: refreshScene,
       // The settings that change the look most; the rest are a + away

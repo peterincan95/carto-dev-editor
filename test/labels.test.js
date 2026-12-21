@@ -59,3 +59,26 @@ test("labels: the prompt describes fonts, ranges, label effects and option value
   assert.match(p, /halo \("Halo"\): width number 0–10 px/);
   assert.match(p, /range: \[low, high\]/);
 });
+
+test("labels: ArcGIS label classes, with the nearest font ArcGIS has", async () => {
+  const { toLabelClass, arcgisFont } = await import("../src/shared/labels.js");
+  assert.equal(arcgisFont('"Roboto Variable", Roboto, sans-serif'), "Roboto");
+  assert.equal(arcgisFont("Lato, Georgia, serif"), "Noto Serif");
+  assert.equal(arcgisFont("Lato"), "Noto Sans");
+  const style = labelStyle([{ font: "Lato, sans-serif", fontWeight: 700, fontSize: 16, color: "#ff0000", placement: "above-left",
+    zoomRange: [10, 22], effects: [{ type: "halo", width: 2, color: "#ffffff", opacity: 0.5, blur: 3 }, newLabelEffect("shadow")] }]);
+  const c = toLabelClass(style, { expression: "$feature.name", where: "group = 'a'" });
+  assert.equal(c.labelPlacement, "above-left");
+  assert.equal(c.where, "group = 'a'");
+  assert.deepEqual(c.symbol.font, { family: "Noto Sans", size: 12, weight: "bold" });
+  assert.deepEqual(c.symbol.color, [255, 0, 0, 1]);
+  assert.deepEqual(c.symbol.haloColor, [255, 255, 255, 0.5]);
+  assert.equal(c.symbol.haloSize, 1.5);
+  assert.ok(Math.abs(c.minScale - 577791) < 1);
+  assert.equal(c.maxScale, 0);
+  // A font without a bold draws regular; a scene keeps the stack's first font
+  assert.equal(toLabelClass({ ...style, font: "Pacifico" }).symbol.font.weight, "normal");
+  const s = toLabelClass(style, { expression: "$feature.name", scene: true });
+  assert.equal(s.symbol.type, "label-3d");
+  assert.equal(s.symbol.symbolLayers[0].font.family, "Lato");
+});
