@@ -121,6 +121,7 @@ Drag a panel by its header to move it, or by any edge or corner to resize it: ea
 - Click a `--variable` under a rule to see where it's defined and edit its value there, in the same boxes.
 - **:root** (beside the hint, like Copy's All copy) opens the rules for the page's root element: `:root`, `html` and any other that matches it, where the variables usually live.
 - **Fonts.** A `font-family` (or a `--*font*` variable) has a dropdown that opens the font picker, showing the stack. Click a font to put it first, or × to drop it. Search the fonts already in the project, system fonts and all of Google Fonts (filter by category); click one to put it first or **+** to add it as a fallback. The page previews the change at once (Google Fonts are previewed from Google).
+- **Find** (beside the hint) searches the listed stylesheets' rules by selector, property or value (`.legend`, `box-shadow`, `#2b6`), each with how many elements on the page it styles, and, when the search is a valid selector, the elements it matches, with their text and size. Hover a row to see it on the page; click a rule to open its element (or pick one of its elements), or click an element to open it. Back returns to the search.
 - **Installing a Google Font** self-hosts it: choose weights and scripts, and the editor downloads the woff2 files into `src/fonts/<family>/`, writes their `@font-face` rules into `src/fonts.css`, and adds `@import "./fonts.css";` to the first stylesheet in `css`. Once installed, the app loads nothing from Google. Installing a family again replaces its files and rules. The Google Fonts list comes from fonts.google.com (no API key) and is cached for a week in `node_modules/.cache`.
 - **+** in the header starts a new rule with a suggested selector. It's added at the end of the stylesheet when saved.
 - **Ask Claude** (the sparkle in the header) opens a box for an instruction about the element ("a soft shadow, and more room around the text"). Claude gets the element, the rules shown and the rules defining the variables they use, and may change those or add rules (for a state like `:hover`, or one only this element should have). The changes show on the page at once, as suggestions: a changed or added declaration is highlighted in green with its old value under it, a removed one stays struck through in red, and each has ✓ and ×. A suggested rule has ✓ and × for the whole rule. **Accept all** / **Reject all** settle the rest. Rejecting undoes just that change, even after other edits. Apply keeps what's shown, so suggestions left unreviewed count as accepted.
@@ -295,6 +296,7 @@ samples/world        WebGL2 sample on real data: Natural Earth 10m countries, co
 scripts/build-world-data.py  projects Natural Earth to Equal Earth and tiles the relief for samples/world
 test/                node --test
 ```
+src/css-find.js      Style mode's Find: which rules a search matches
 
 ## Samples
 

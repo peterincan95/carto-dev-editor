@@ -21,6 +21,9 @@
 // defined and edit its value there. The hint's :root button opens the rules
 // for the page's root element (:root and html), where the variables usually are.
 //
+// Find (beside the hint): search the rules by selector, property or value, and
+// the page's elements by selector; click a result to open it (Back returns).
+//
 // Ask Claude (the sparkle button): write what should change, and Claude
 // answers with edits to the rules shown (and the variables they use) or new
 // rules. They show live as suggestions: each changed, added or removed
@@ -37,6 +40,7 @@ import { dropEmpty, declChanges, applyDeclChanges } from "../css-values.js";
 import { normSelector } from "../shared/selector.js";
 import { formatCss } from "../css-text.js";
 import { codeBox } from "../code-box.js";
+import { ruleHit, selectorParts, declarationsOf } from "../css-find.js";
 
 const stripComments = (s) => s.replace(/\/\*[\s\S]*?\*\//g, "");
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -177,7 +181,8 @@ export const styleMode = {
       return out;
     }
 
-    async function open(el, at) {
+    // back: return to the list it was opened from (Find)
+    async function open(el, at, back = null) {
       ui.highlight.hide();
       const rules = allRules();
       const matched = rules.map((r) => ({ ...r, info: matchInfo(el, r.selector) })).filter((r) => r.info);
@@ -360,7 +365,7 @@ export const styleMode = {
           ? h("span", { class: "ed-crumb", "aria-current": "true" }, describe(p))
           : h("button", {
             type: "button", class: "ed-crumb", title: `Edit ${describe(p)} instead`,
-            onclick: () => open(p, at),
+            onclick: () => open(p, at, back),
             onpointerenter: () => ui.highlight.show(p.getBoundingClientRect(), describe(p)),
             onpointerleave: () => ui.highlight.hide(),
           }, describe(p)),
@@ -603,6 +608,7 @@ export const styleMode = {
         wide: true,
         sizeKey: "style",
         at,
+        back: back && (() => { if (ui.popup.leave()) back(); }),
         body: [
           crumbs,
           ...(matched.length
@@ -680,8 +686,83 @@ export const styleMode = {
       });
     }
 
+    // ---- Find: rules by selector or declaration, elements by selector
+    const LIMIT = 100;
+    const shownEl = (el) => el.id !== "carto-dev-editor";
+    function elementsFor(selector) {
+      const out = new Set();
+      for (const part of selectorParts(selector)) {
+        try { document.querySelectorAll(part).forEach((el) => shownEl(el) && out.add(el)); } catch { /* not valid without its state */ }
+      }
+      return [...out];
+    }
+    function queryElements(q) {
+      try { return [...document.querySelectorAll(q)].filter(shownEl); } catch { return null; }
+    }
+    const textOf = (el) => { const t = (el.textContent ?? "").replace(/\s+/g, " ").trim(); return t.length > 40 ? `${t.slice(0, 40)}…` : t; };
+    const boxOf = (el) => { const r = el.getBoundingClientRect(); return r.width || r.height ? r : null; };
+    function point(el) {
+      const r = boxOf(el);
+      if (!r) return ui.highlight.hide();
+      ui.highlight.show(r, describe(el));
+    }
+    function elementRow(el, back) {
+      const r = boxOf(el);
+      return h("button", {
+        type: "button", class: "ed-row",
+        onclick: () => { if (!ui.popup.leave()) return; el.scrollIntoView?.({ block: "nearest" }); open(el, undefined, back); },
+        onpointerenter: () => point(el),
+        onpointerleave: () => ui.highlight.hide(),
+      }, h("span", { class: "ed-row-main" }, describe(el)),
+      h("span", { class: "ed-row-meta" }, [textOf(el), r ? `${Math.round(r.width)} × ${Math.round(r.height)}` : "hidden"].filter(Boolean).join(" · ")));
+    }
+
+    let lastQuery = "";
+    function find() {
+      if (!ui.popup.leave()) return;
+      const search = h("input", { class: "ed-input", type: "search", placeholder: "Selector, property or value", "aria-label": "Find", value: lastQuery });
+      const results = h("div", { class: "ed-find" });
+      const reopen = () => find();
+      const section = (title, rows) => [h("h3", { class: "ed-section-title" }, title), h("div", { class: "ed-rows" }, rows)];
+      const render = () => {
+        const q = lastQuery = search.value;
+        if (!q.trim()) return results.replaceChildren();
+        const rules = allRules().flatMap((r) => {
+          const hit = ruleHit(r.selector, declarationsOf(r.rule.style.cssText), q);
+          return hit ? [{ ...r, hit, els: elementsFor(r.selector) }] : [];
+        });
+        const els = queryElements(q.trim());
+        const parts = [];
+        if (rules.length) parts.push(section(`Rules (${rules.length})`, rules.slice(0, LIMIT).map((r) => h("button", {
+          type: "button", class: "ed-row", disabled: !r.els.length,
+          onclick: () => {
+            if (r.els.length === 1) {
+              if (!ui.popup.leave()) return;
+              r.els[0].scrollIntoView?.({ block: "nearest" });
+              return open(r.els[0], undefined, reopen);
+            }
+            ui.highlight.hide();
+            popup.update({ title: r.selector, subtitle: `${r.els.length} elements`, body: h("div", { class: "ed-rows" }, r.els.slice(0, LIMIT).map((el) => elementRow(el, reopen))), back: reopen });
+          },
+          onpointerenter: () => r.els.length ? point(r.els[0]) : ui.highlight.hide(),
+          onpointerleave: () => ui.highlight.hide(),
+        }, h("span", { class: "ed-row-main" }, r.selector),
+        h("span", { class: "ed-row-meta" }, [r.hit.text, r.context, r.file, `${r.els.length} element${r.els.length === 1 ? "" : "s"}`].filter(Boolean).join(" · "))))));
+        if (els?.length) parts.push(section(`Elements (${els.length})`, els.slice(0, LIMIT).map((el) => elementRow(el, reopen))));
+        results.replaceChildren(...(parts.length ? parts.flat() : [h("p", { class: "ed-note" }, "No matches.")]));
+      };
+      search.addEventListener("input", render);
+      const popup = ui.popup.open({ title: "Find", body: [search, results], wide: true, sizeKey: "style-find" });
+      render();
+      search.focus();
+      search.select();
+    }
+
     return {
-      hintActions: () => [h("button", { type: "button", class: "ed-hint-action", onclick: () => { if (ui.popup.leave()) open(document.documentElement); } }, icon("code", 12), " :root")],
+      hintActions: () => [
+        h("button", { type: "button", class: "ed-hint-action", onclick: find }, icon("search", 12), " Find"),
+        h("button", { type: "button", class: "ed-hint-action", onclick: () => { if (ui.popup.leave()) open(document.documentElement); } }, icon("code", 12), " :root"),
+      ],
       hover(e) {
         const el = e.target;
         if (!(el instanceof Element) || el === document.body || el === document.documentElement) return ui.highlight.hide();

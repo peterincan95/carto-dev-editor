@@ -96,9 +96,10 @@ export function createPopup(root, { slot = () => null } = {}) {
   // footer: buttons on the left of the footer (Copy mode's Proofread)
   // isDirty: a popup that holds changes until Apply (Copy, Style). Its footer
   // reads Discard / Apply, Apply is on only with changes, and closing it any
+  // back: a Back button in the header, for a popup opened from a list
   // other way (×, Esc, picking something else, another mode) is refused while
   // it has changes: see leave().
-  function open({ title, subtitle, actions = [], footer = [], body, at, onApply, onCancel, isDirty = null, applyLabel = "Apply", cancelLabel = null, wide = false, sizeKey = wide ? "wide" : "narrow" }) {
+  function open({ title, subtitle, actions = [], footer = [], body, at, onApply, onCancel, isDirty = null, applyLabel = "Apply", cancelLabel = null, wide = false, sizeKey = wide ? "wide" : "narrow", back = null }) {
     cancel(true);
     const status = h("div", { class: "ed-status", role: "status" });
     const apply = h("button", { type: "button", class: "ed-btn ed-btn-primary" }, applyLabel);
@@ -117,7 +118,8 @@ export function createPopup(root, { slot = () => null } = {}) {
     const home = slot();
     el.classList.toggle("ed-popup-docked", !!home);
     (home ?? root).append(el);
-    let onBack = null;
+    let onBack = back;
+    backBtn.hidden = !back;
 
     // Size: the remembered one, if any (each side kept apart, so a popup that
     // was only made wider still fits its content's height)
