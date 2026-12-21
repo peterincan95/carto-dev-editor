@@ -84,7 +84,7 @@ That's all Copy, Style and Global settings need. The AI features (Ask Claude in 
 
 Drag the toolbar by its grip; it remembers where you put it.
 
-**Docking.** Drag the toolbar to the left or right edge of the window: a blue strip shows where it will go, and releasing there docks the editor as a full-height panel, with the toolbar along its top and the mode's panel below it. The page moves over to make room. The editor makes the page's `<body>` the box beside the panel, so the app's fixed elements move with it, and sends a `resize` event so maps redraw at the new size. Drag the panel's inner edge to change its width (double-click it to reset), or drag the toolbar away to float the editor again. The side and width are remembered in this browser. Other windows, like the symbol editor, open beside the dock rather than over it.
+**Docking.** Drag the toolbar to the left or right edge of the window. It slides off the edge until the pointer reaches it; then a blue strip shows where it will go, and releasing there docks the editor as a full-height panel, with the toolbar along its top and the mode's panel below it. The page moves over to make room. The editor makes the page's `<body>` the box beside the panel, so the app's fixed elements move with it, and sends a `resize` event so maps redraw at the new size. Drag the panel's inner edge to change its width (double-click it to reset), or drag the toolbar away to float the editor again. The side and width are remembered in this browser. Other windows, like the symbol editor, open beside the dock rather than over it.
 
 Drag a panel by its header to move it, or by any edge or corner to resize it: each kind of panel (Layers, Global settings, Performance...) remembers its size, and double-clicking an edge puts it back. The list button shows staged edits before you save; **Discard all** there puts every value back to the one in the file, as one undo step (so undo brings them back).
 
@@ -121,7 +121,7 @@ Drag a panel by its header to move it, or by any edge or corner to resize it: ea
 - Click a `--variable` under a rule to see where it's defined and edit its value there, in the same boxes.
 - **:root** (beside the hint, like Copy's All copy) opens the rules for the page's root element: `:root`, `html` and any other that matches it, where the variables usually live.
 - **Fonts.** A `font-family` (or a `--*font*` variable) has a dropdown that opens the font picker, showing the stack. Click a font to put it first, or × to drop it. Search the fonts already in the project, system fonts and all of Google Fonts (filter by category); click one to put it first or **+** to add it as a fallback. The page previews the change at once (Google Fonts are previewed from Google).
-- **Find** (beside the hint) searches the listed stylesheets' rules by selector, property or value (`.legend`, `box-shadow`, `#2b6`), each with how many elements on the page it styles, and, when the search is a valid selector, the elements it matches, with their text and size. Hover a row to see it on the page; click a rule to open its element (or pick one of its elements), or click an element to open it. Back returns to the search.
+- **Find** is open when the mode starts (and beside the hint after it's closed). It searches the listed stylesheets' rules by selector, property or value (`.legend`, `box-shadow`, `#2b6`), each with how many elements on the page it styles, and, when the search is a valid selector, the elements it matches, with their text and size. Hover a row to see it on the page; click a rule to open its element (or pick one of its elements), or click an element to open it. Elements still highlight on the page while it's open, and clicking one there opens it too. Back returns to the search.
 - **Installing a Google Font** self-hosts it: choose weights and scripts, and the editor downloads the woff2 files into `src/fonts/<family>/`, writes their `@font-face` rules into `src/fonts.css`, and adds `@import "./fonts.css";` to the first stylesheet in `css`. Once installed, the app loads nothing from Google. Installing a family again replaces its files and rules. The Google Fonts list comes from fonts.google.com (no API key) and is cached for a week in `node_modules/.cache`.
 - **+** in the header starts a new rule with a suggested selector. It's added at the end of the stylesheet when saved.
 - **Ask Claude** (the sparkle in the header) opens a box for an instruction about the element ("a soft shadow, and more room around the text"). Claude gets the element, the rules shown and the rules defining the variables they use, and may change those or add rules (for a state like `:hover`, or one only this element should have). The changes show on the page at once, as suggestions: a changed or added declaration is highlighted in green with its old value under it, a removed one stays struck through in red, and each has ✓ and ×. A suggested rule has ✓ and × for the whole rule. **Accept all** / **Reject all** settle the rest. Rejecting undoes just that change, even after other edits. Apply keeps what's shown, so suggestions left unreviewed count as accepted.
@@ -289,7 +289,7 @@ samples/webgl        three.js sample: terrain as an elevation raster on a ramp t
                      fill and outline opacity, polygon zones draped on the terrain, layered symbols (point sprites,
                      painted fills and hatches, stacked dashed lines), effects (lines moved on the CPU), continuous
                      points, lighting
-samples/world        WebGL2 sample on real data: Natural Earth 10m countries, coastline, borders, states, roads and
+samples/world        WebGL2 sample on real data: Natural Earth 10m land, countries, coastline, borders, states, roads and
                      cities on Equal Earth, over tiled shaded relief; its own renderer (no library), per-feature
                      looks in float textures, layered symbols on every layer, zoom-gated ranks, CPU picking; a
                      generated graticule with a wave, countries with a soft donut (effects drawn in the shaders)
@@ -324,7 +324,9 @@ ArcGIS runs on port 5181 (the 3D scene is at /scene.html), WebGL on 5182, the wo
 python -u scripts/build-world-data.py
 ```
 
-`vectors` or `relief` after it builds only that part. It needs numpy, pillow, pyshp and shapely.
+`vectors`, `relief` or `land` after it builds only that part. It needs numpy, pillow, pyshp and shapely.
+
+`node scripts/sync-shared.mjs` brings the samples' copies of `src/shared/` files up to date.
 
 ## Tests
 

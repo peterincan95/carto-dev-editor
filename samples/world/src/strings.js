@@ -13,6 +13,7 @@ export const STRINGS = {
   },
   legend: {
     relief: "Relief",
+    land: "Land",
     countries: "Countries",
     graticule: "Graticule",
     states: "States and provinces",
@@ -20,6 +21,7 @@ export const STRINGS = {
     roads: "Roads",
     cities: "Cities",
     classes: {
+      land: "Land",
       meridians: "Meridians",
       parallels: "Parallels",
       c1: "Colour 1",

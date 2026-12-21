@@ -21,7 +21,7 @@
 // defined and edit its value there. The hint's :root button opens the rules
 // for the page's root element (:root and html), where the variables usually are.
 //
-// Find (beside the hint): search the rules by selector, property or value, and
+// Find (open when the mode starts, and beside the hint): search the rules by selector, property or value, and
 // the page's elements by selector; click a result to open it (Back returns).
 //
 // Ask Claude (the sparkle button): write what should change, and Claude
@@ -718,6 +718,7 @@ export const styleMode = {
     }
 
     let lastQuery = "";
+    let findPopup = null;
     function find() {
       if (!ui.popup.leave()) return;
       const search = h("input", { class: "ed-input", type: "search", placeholder: "Selector, property or value", "aria-label": "Find", value: lastQuery });
@@ -752,7 +753,7 @@ export const styleMode = {
         results.replaceChildren(...(parts.length ? parts.flat() : [h("p", { class: "ed-note" }, "No matches.")]));
       };
       search.addEventListener("input", render);
-      const popup = ui.popup.open({ title: "Find", body: [search, results], wide: true, sizeKey: "style-find" });
+      const popup = findPopup = ui.popup.open({ title: "Find", body: [search, results], wide: true, sizeKey: "style-find", hover: true });
       render();
       search.focus();
       search.select();
@@ -760,17 +761,23 @@ export const styleMode = {
 
     return {
       hintActions: () => [
-        h("button", { type: "button", class: "ed-hint-action", onclick: find }, icon("search", 12), " Find"),
-        h("button", { type: "button", class: "ed-hint-action", onclick: () => { if (ui.popup.leave()) open(document.documentElement); } }, icon("code", 12), " :root"),
+        h("button", { type: "button", class: "ed-hint-action", onclick: find }, icon("search", 12), "Find"),
+        h("button", { type: "button", class: "ed-hint-action", onclick: () => { if (ui.popup.leave()) open(document.documentElement); } }, icon("code", 12), ":root"),
       ],
       hover(e) {
         const el = e.target;
         if (!(el instanceof Element) || el === document.body || el === document.documentElement) return ui.highlight.hide();
         ui.highlight.show(el.getBoundingClientRect(), describe(el));
       },
+      // Find is open from the start; an element picked from the page goes back to it too
+      start() { find(); },
+      stop() {
+        if (findPopup && ui.popup.current() === findPopup) ui.popup.close();
+        findPopup = null;
+      },
       pick(e) {
         if (!ui.popup.leave()) return;
-        if (e.target instanceof Element && e.target !== document.documentElement) open(e.target, { x: e.clientX, y: e.clientY });
+        if (e.target instanceof Element && e.target !== document.documentElement) open(e.target, { x: e.clientX, y: e.clientY }, find);
       },
     };
   },

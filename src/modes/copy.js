@@ -609,7 +609,7 @@ export const copyMode = {
         reindex();
         if (observer) markData();
       },
-      hintActions: () => [h("button", { type: "button", class: "ed-hint-action", onclick: browse }, icon("book", 12), " All copy")],
+      hintActions: () => [h("button", { type: "button", class: "ed-hint-action", onclick: browse }, icon("book", 12), "All copy")],
       hover(e) {
         const found = copyAt(e);
         if (!found.length) return ui.highlight.hide();

@@ -7,6 +7,7 @@ samples/world/public/data/. Neither folder is in git: run this after a clone.
     python -u scripts/build-world-data.py            # everything
     python -u scripts/build-world-data.py vectors    # only the vector layers
     python -u scripts/build-world-data.py relief     # only the relief tiles
+    python -u scripts/build-world-data.py land       # only the land polygons
 
 Output (coordinates are Equal Earth on a unit sphere, x -XMAX..XMAX, y -YMAX..YMAX, y up):
 
@@ -14,6 +15,7 @@ Output (coordinates are Equal Earth on a unit sphere, x -XMAX..XMAX, y -YMAX..YM
     <layer>.pos.bin            float32 x, y per vertex. Lines: a NaN vertex ends each line
     <layer>.fid.bin            uint16 feature index per vertex
     <layer>.idx.bin            uint32 triangle indices (polygons only)
+    land                       Natural Earth's land polygons, one class ("land"), under everything else
     countryedges               each country's rings as lines (its symbol's strokes), feature = country
     <layer>.json               per feature: c class id, r rank (when the source has one), n name, p population
     relief.json                the tile pyramid: tile size, zoom levels, which tiles exist
@@ -153,6 +155,32 @@ def lines(name, path, classify, rank=True):
     return write_layer(name, "line", np.concatenate(pos), np.concatenate(fid), feats)
 
 
+def triangulate(poly, n, verts, index, fid, idx):
+    """Add a polygon's triangles for feature n, sharing its vertices"""
+    for tri in shapely.get_parts(shapely.constrained_delaunay_triangles(poly)):
+        for x, y in list(tri.exterior.coords)[:3]:
+            key = (x, y, n)
+            if key not in index:
+                index[key] = len(verts)
+                verts.append((x, y))
+                fid.append(n)
+            idx.append(index[key])
+
+
+def land():
+    r = reader(PHYSICAL / "ne_10m_land.shp")
+    records = [rec.as_dict() for rec in r.records()]
+    verts, index, fid, idx = [], {}, [], []
+    prog = Progress("land", len(records))
+    for n, rec in enumerate(records):
+        geom = shapely.make_valid(project(shapely.geometry.shape(r.shape(n).__geo_interface__)).simplify(TOLERANCE))
+        for poly in shapely.get_parts(geom):
+            if poly.geom_type == "Polygon":
+                triangulate(poly, n, verts, index, fid, idx)
+        prog.step(n + 1)
+    return write_layer("land", "polygon", np.asarray(verts).ravel(), fid, {"c": ["land"] * len(records)}, idx)
+
+
 def countries():
     r = reader(CULTURAL / "ne_10m_admin_0_countries.shp")
     records = [rec.as_dict() for rec in r.records()]
@@ -168,14 +196,7 @@ def countries():
                 c = np.asarray(ring.coords)[:, :2]
                 edges += [c.ravel(), np.array([np.nan, np.nan])]
                 edge_fid.append(np.full(len(c) + 1, n))
-            for tri in shapely.get_parts(shapely.constrained_delaunay_triangles(poly)):
-                for x, y in list(tri.exterior.coords)[:3]:
-                    key = (x, y, n)
-                    if key not in index:
-                        index[key] = len(verts)
-                        verts.append((x, y))
-                        fid.append(n)
-                    idx.append(index[key])
+            triangulate(poly, n, verts, index, fid, idx)
         prog.step(n + 1)
     feats = feats_of(records, lambda rec: f"c{rec['MAPCOLOR7']}", rank=False, names=True)
     write_layer("countryedges", "line", np.concatenate(edges), np.concatenate(edge_fid), {"c": feats["c"]})
@@ -224,6 +245,7 @@ def state_class(rec):
 def vectors():
     print("Vectors", flush=True)
     layers = {
+        "land": land(),
         "countries": countries(),
         "countryedges": None,   # written with the countries
         "coastline": lines("coastline", PHYSICAL / "ne_10m_coastline.shp", lambda rec: "coast"),
@@ -323,6 +345,8 @@ def main():
     meta.update({"projection": "equal-earth", "xMax": XMAX, "yMax": YMAX})
     if what in ("all", "vectors"):
         meta["layers"] = vectors()
+    if what == "land":
+        meta["layers"] = {"land": land(), **{k: v for k, v in meta.get("layers", {}).items() if k != "land"}}
     if what in ("all", "relief"):
         (OUT / "relief.json").write_text(json.dumps(relief(), separators=(",", ":")))
     meta_path.write_text(json.dumps(meta, indent=1))

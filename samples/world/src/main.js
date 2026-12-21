@@ -120,7 +120,7 @@ const SPRITE_SCALE = 2;   // sprite px per css px, times the device pixel ratio
 const symbolOf = (s) => (s?.symbol?.layers?.length ? s.symbol : null);
 
 // Layers top to bottom, as in the legend
-const ORDER = ["cities", "roads", "borders", "states", "countries", "graticule", "relief"];
+const ORDER = ["cities", "roads", "borders", "states", "countries", "graticule", "relief", "land"];
 const shown = Object.fromEntries(ORDER.map((id) => [id, true]));
 const hidden = new Set();   // class config objects switched off
 
@@ -185,43 +185,51 @@ const strokesOf = (s) => (symbolOf(s)
 
 const lineInfo = {};   // layer id -> styleLines' result, for picking
 
+// A polygon layer's fills, by class: plain, or a symbol's fills and hatches.
+// donuts: whether the layer has the edge distance field donuts read (only the countries do)
+function styleFills(L, attrs, k, donuts) {
+  // Each class's fills once (effects applied): bottom first
+  const fillsOf = new Map([...k].map(([id, s]) => [id, symbolOf(s) ? fillLayers(s.symbol, { color: s.color }).slice(0, MAX_FILLS) : null]));
+  let donutMax = 0, shifted = false;
+  for (let f = 0; f < attrs.c.length; f++) {
+    const s = k.get(attrs.c[f]);
+    for (let t = 0; t < FILL_TEXELS; t++) L.feat.set(f, t, 0, 0, 0, 0);
+    if (!s || s.off) continue;
+    const fills = fillsOf.get(attrs.c[f]);
+    if (!fills) {
+      const [cr, cg, cb] = rgb(s.color);
+      L.feat.set(f, 0, cr, cg, cb, s.fillOpacity);
+      continue;
+    }
+    // Fills a shadow moved: drawn shifted, in a pass of their own (the first one's shift for all)
+    const moved = fills.find((l) => l.offsetX || l.offsetY);
+    L.feat.set(f, 1, fills.length, moved?.offsetX ?? 0, moved?.offsetY ?? 0, 0);
+    fills.forEach((l, j) => {
+      const [cr, cg, cb] = rgb(l.color ?? "#888888");
+      const h = l.hatch;
+      const donut = donuts ? l.donut : null;
+      L.feat.set(f, 2 + j * 3, cr, cg, cb, l.opacity ?? 1);
+      L.feat.set(f, 3 + j * 3, h ? 1 : 0, ((h?.angle ?? 45) * Math.PI) / 180, h?.spacing ?? 6, h?.width ?? 1);
+      L.feat.set(f, 4 + j * 3, donut ? 1 : 0, donut?.width ?? 0, donut?.softness ?? 0, l.offsetX || l.offsetY ? 1 : 0);
+      if (donut) donutMax = Math.max(donutMax, donut.width);
+      if (l.offsetX || l.offsetY) shifted = true;
+    });
+  }
+  L.feat.upload();
+  L.donutMax = donutMax;
+  L.shifted = shifted;
+}
+
 function styleLayers(r, world) {
   const L = r.layers;
-  // Countries: fills by class (plain, or a symbol's fills and hatches), each
-  // class's symbol strokes on the country outlines, the coastline from the layer
+  // Land: one fill under everything
+  styleFills(L.land, world.layers.land.attrs, perClass(CONFIG.land, ["color", "fillOpacity", "symbol"]), false);
+  // Countries: fills by class, each class's symbol strokes on the country
+  // outlines, the coastline from the layer
   {
     const node = CONFIG.countries;
     const k = perClass(node, ["color", "fillOpacity", "symbol"]);
-    const { attrs } = world.layers.countries;
-    // Each class's fills once (effects applied): bottom first
-    const fillsOf = new Map([...k].map(([id, s]) => [id, symbolOf(s) ? fillLayers(s.symbol, { color: s.color }).slice(0, MAX_FILLS) : null]));
-    let donutMax = 0, shifted = false;
-    for (let f = 0; f < attrs.c.length; f++) {
-      const s = k.get(attrs.c[f]);
-      for (let t = 0; t < FILL_TEXELS; t++) L.countries.feat.set(f, t, 0, 0, 0, 0);
-      if (!s || s.off) continue;
-      const fills = fillsOf.get(attrs.c[f]);
-      if (!fills) {
-        const [cr, cg, cb] = rgb(s.color);
-        L.countries.feat.set(f, 0, cr, cg, cb, s.fillOpacity);
-        continue;
-      }
-      // Fills a shadow moved: drawn shifted, in a pass of their own (the first one's shift for all)
-      const moved = fills.find((l) => l.offsetX || l.offsetY);
-      L.countries.feat.set(f, 1, fills.length, moved?.offsetX ?? 0, moved?.offsetY ?? 0, 0);
-      fills.forEach((l, j) => {
-        const [cr, cg, cb] = rgb(l.color ?? "#888888");
-        const h = l.hatch;
-        L.countries.feat.set(f, 2 + j * 3, cr, cg, cb, l.opacity ?? 1);
-        L.countries.feat.set(f, 3 + j * 3, h ? 1 : 0, ((h?.angle ?? 45) * Math.PI) / 180, h?.spacing ?? 6, h?.width ?? 1);
-        L.countries.feat.set(f, 4 + j * 3, l.donut ? 1 : 0, l.donut?.width ?? 0, l.donut?.softness ?? 0, l.offsetX || l.offsetY ? 1 : 0);
-        if (l.donut) donutMax = Math.max(donutMax, l.donut.width);
-        if (l.offsetX || l.offsetY) shifted = true;
-      });
-    }
-    L.countries.feat.upload();
-    L.countries.donutMax = donutMax;
-    L.countries.shifted = shifted;
+    styleFills(L.countries, world.layers.countries.attrs, k, true);
     lineInfo.countryedges = styleLines(L.countryedges, world.layers.countryedges.attrs, node.classes.map((c) => {
       const s = k.get(c.id);
       return { id: c.id, off: s.off, strokes: symbolOf(s) ? strokeLayers(s.symbol, { color: s.color, geometry: "polygon" }) : [] };
@@ -328,7 +336,7 @@ function startView() {
 // ---------------------------------------------------------------- legend
 
 const legend = document.getElementById("legend");
-const GEOMETRY = { cities: "point", roads: "line", borders: "line", states: "line", countries: "polygon", graticule: "line" };
+const GEOMETRY = { cities: "point", roads: "line", borders: "line", states: "line", countries: "polygon", graticule: "line", land: "polygon" };
 function swatch(id) {
   const el = document.createElement("span");
   el.className = `swatch swatch-${id}`;
@@ -415,9 +423,10 @@ function pick(e) {
     }
     if (best >= 0) return found(id, best);
   }
-  if (shown.countries) {
-    const { pos, idx, fid } = world.layers.countries;
-    const d = L.countries.feat.data;
+  for (const id of ["countries", "land"]) {
+    if (!shown[id]) continue;
+    const { pos, idx, fid } = world.layers[id];
+    const d = L[id].feat.data;
     for (let i = 0; i < idx.length; i += 3) {
       const a = idx[i], b = idx[i + 1], c = idx[i + 2];
       const ax = pos[a * 2], ay = pos[a * 2 + 1], bx = pos[b * 2], by = pos[b * 2 + 1], cx = pos[c * 2], cy = pos[c * 2 + 1];
@@ -426,7 +435,7 @@ function pick(e) {
       const d3 = (wx - ax) * (cy - ay) - (cx - ax) * (wy - ay);
       const neg = d1 < 0 || d2 < 0 || d3 < 0, pos_ = d1 > 0 || d2 > 0 || d3 > 0;
       const t = fid[a] * FILL_TEXELS * 4;
-      if (!(neg && pos_) && (d[t + 3] > 0 || d[t + 4] > 0)) return found("countries", fid[a]);
+      if (!(neg && pos_) && (d[t + 3] > 0 || d[t + 4] > 0)) return found(id, fid[a]);
     }
   }
   return null;
@@ -554,6 +563,17 @@ function register() {
             sharpness: { type: "number", min: 0.5, max: 2, step: 0.05, unit: "×" },
           },
           own: ["opacity", "blend", "brightness", "contrast", "colormap", "sharpness"],
+        },
+        {
+          id: "land", label: STRINGS.legend.land, geometry: "polygon", node: CONFIG.land, visible: visible("land"),
+          props: {
+            symbol: { type: "symbol", replaces: ["fillOpacity"] },
+            color: { type: "color", label: "Fill colour" },
+            fillOpacity: { type: "opacity" },
+            blend: { type: "select", options: ["multiply", "normal"] },
+          },
+          own: ["symbol", "color", "fillOpacity", "blend"],
+          children: classes(["symbol", "color", "fillOpacity"]),
         },
       ],
     });

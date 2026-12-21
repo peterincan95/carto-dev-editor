@@ -8,6 +8,7 @@
 // in sessionStorage; closing the tab drops them (the page warns).
 //
 // Drag the toolbar to the left or right edge of the window to dock the editor
+// (it slides off the edge until the pointer reaches it, as windows do)
 // there: a full-height panel (drag its inner edge for width) with the toolbar
 // on top and the mode's panel below, and the page moved over to make room
 // (<html data-dev-editor-dock="left">). Drag the toolbar off to float it again.
@@ -247,8 +248,8 @@ export function startEditor(options = {}) {
     placeHint();
     pageResized();
   }
-  // The edge a drag is near, if any
-  const EDGE = 28;
+  // The edge the pointer has reached in a drag, if any (the toolbar slides off before it, as windows do)
+  const EDGE = 6;
   const edgeAt = (x) => (x < EDGE ? "left" : x > innerWidth - EDGE ? "right" : null);
   function showPreview(side) {
     preview.hidden = !side;
@@ -284,10 +285,13 @@ export function startEditor(options = {}) {
   });
 
   // Toolbar position: dragged by its grip, remembered in this browser
-  function placeToolbar(x, y) {
+  // free: while dragging, it may slide past the window's edges
+  function placeToolbar(x, y, free = false) {
     const r = toolbar.getBoundingClientRect();
-    x = Math.min(Math.max(4, x), innerWidth - r.width - 4);
-    y = Math.min(Math.max(4, y), innerHeight - r.height - 4);
+    if (!free) {
+      x = Math.min(Math.max(4, x), innerWidth - r.width - 4);
+      y = Math.min(Math.max(4, y), innerHeight - r.height - 4);
+    }
     toolbar.dataset.placed = "";
     toolbar.style.left = `${x}px`;
     toolbar.style.top = `${y}px`;
@@ -301,7 +305,7 @@ export function startEditor(options = {}) {
     hint.style.top = below ? `${r.bottom + 6}px` : "";
     hint.style.bottom = below ? "" : `${innerHeight - r.top + 6}px`;
   }
-  // Near the left or right edge, a release docks it there; docked, pulling it
+  // With the pointer at the left or right edge, a release docks it there; docked, pulling it
   // away floats it again under the pointer
   grip.addEventListener("pointerdown", (e) => {
     e.preventDefault();
@@ -315,7 +319,7 @@ export function startEditor(options = {}) {
         dx = 12; dy = 16;
         setDock(null, { x: ev.clientX - dx, y: ev.clientY - dy });
       }
-      placeToolbar(ev.clientX - dx, ev.clientY - dy);
+      placeToolbar(ev.clientX - dx, ev.clientY - dy, true);
       edge = edgeAt(ev.clientX);
       showPreview(edge);
     };
@@ -335,6 +339,9 @@ export function startEditor(options = {}) {
   });
   addEventListener("resize", () => {
     if (dock) return;
+      // Back inside the window
+      const r = toolbar.getBoundingClientRect();
+      placeToolbar(r.left, r.top);
     if (toolbar.dataset.placed !== undefined) {
       const r = toolbar.getBoundingClientRect();
       placeToolbar(r.left, r.top);
@@ -448,7 +455,7 @@ export function startEditor(options = {}) {
     }, true);
   }
   addEventListener("pointermove", (e) => {
-    if (!active || e.altKey || inEditor(e) || ui.popup.isOpen()) return ui.highlight.hide();
+    if (!active || e.altKey || inEditor(e) || (ui.popup.isOpen() && !ui.popup.current().hover)) return ui.highlight.hide();
     modes.get(active).impl.hover?.(e);
   }, true);
 

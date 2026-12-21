@@ -97,9 +97,10 @@ export function createPopup(root, { slot = () => null } = {}) {
   // isDirty: a popup that holds changes until Apply (Copy, Style). Its footer
   // reads Discard / Apply, Apply is on only with changes, and closing it any
   // back: a Back button in the header, for a popup opened from a list
+  // hover: the page's elements still highlight under the pointer while it's open (Style mode's Find)
   // other way (×, Esc, picking something else, another mode) is refused while
   // it has changes: see leave().
-  function open({ title, subtitle, actions = [], footer = [], body, at, onApply, onCancel, isDirty = null, applyLabel = "Apply", cancelLabel = null, wide = false, sizeKey = wide ? "wide" : "narrow", back = null }) {
+  function open({ title, subtitle, actions = [], footer = [], body, at, onApply, onCancel, isDirty = null, applyLabel = "Apply", cancelLabel = null, wide = false, sizeKey = wide ? "wide" : "narrow", back = null, hover = false }) {
     cancel(true);
     const status = h("div", { class: "ed-status", role: "status" });
     const apply = h("button", { type: "button", class: "ed-btn ed-btn-primary" }, applyLabel);
@@ -192,7 +193,7 @@ export function createPopup(root, { slot = () => null } = {}) {
       status.dataset.kind = kind;
     }
     // editing: it holds a change that isn't applied yet (Apply / Cancel), not a panel whose changes apply as made
-    const me = { el, onCancel, setStatus, update, apply: () => apply.click(), editing: !!onApply, isDirty, warn: null };
+    const me = { el, onCancel, setStatus, update, apply: () => apply.click(), editing: !!onApply, isDirty, warn: null, hover };
     current = me;
 
     // Apply only with something to apply; re-checked after anything happens in the popup

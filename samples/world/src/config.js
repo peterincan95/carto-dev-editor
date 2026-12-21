@@ -33,6 +33,16 @@ export const CONFIG = {
     sharpness: 1,                 // 0.5–2, finer tiles than the screen needs (above 1) or coarser
   },
 
+  // Land (Natural Earth's land polygons), under the relief, so the land isn't ocean-coloured
+  land: {
+    blend: "normal",              // multiply or normal: how the fill meets the ocean
+    color: "#ece5d3",
+    fillOpacity: 1,
+    classes: [
+      { id: "land" },
+    ],
+  },
+
   // Graticule: meridians and parallels every 15°, under the countries
   graticule: {
     color: "#ffffff",

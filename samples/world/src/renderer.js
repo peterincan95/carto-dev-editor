@@ -1,4 +1,4 @@
-// The WebGL2 renderer: ocean, relief tiles, country fills, lines and points,
+// The WebGL2 renderer: ocean, land, relief tiles, country fills, lines and points,
 // all in Equal Earth units. Looks come from float textures the shaders read,
 // so a change in Symbology re-uploads a texture rather than any geometry:
 //
@@ -683,6 +683,7 @@ export function createRenderer(canvas, world) {
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
       gl.blendEquation(gl.FUNC_ADD);
       sea(view, px, cfg, dpr, false);
+      if (shown.land) drawFill("land", view, px, dpr, cfg.land.blend === "multiply");
       if (shown.relief) drawRelief(view, px, cfg.relief);
       if (shown.graticule) drawLines("graticule", view, px, dpr);
       if (shown.countries) {
