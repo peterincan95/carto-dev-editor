@@ -22,12 +22,12 @@ export async function arcgisPick(spec, event) {
   for (const hit of results) {
     // A raster drawn as an image (MediaLayer): the layer's own node
     if (hit.type === "media") {
-      const entry = (spec.layers ?? []).find((l) => l.layer === hit.layer);
+      const entry = [...(spec.layers ?? []), ...(spec.basemap ?? [])].find((l) => l.layer === hit.layer);
       if (entry) return { layer: entry.id, node: entry.node };
       continue;
     }
     if (hit.type !== "graphic" || !hit.graphic?.layer) continue;
-    const entry = (spec.layers ?? []).find((l) => l.layer === hit.graphic.layer);
+    const entry = [...(spec.layers ?? []), ...(spec.basemap ?? [])].find((l) => l.layer === hit.graphic.layer);
     if (entry) return { layer: entry.id, node: (entry.nodeFor && entry.nodeFor(await fullAttributes(hit.graphic))) ?? entry.node };
     return { live: hit.graphic.layer, attributes: hit.graphic.attributes ?? {} };
   }

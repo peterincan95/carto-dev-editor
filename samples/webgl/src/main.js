@@ -403,7 +403,9 @@ function applyZones() {
     const path = new Path2D();
     z.ring.forEach(([x, zz], k) => (k ? path.lineTo(toPx(x), toPx(zz)) : path.moveTo(toPx(x), toPx(zz))));
     path.closePath();
-    if (st.symbol?.layers?.length) fillPolygon(ctx, path, st.symbol, { color: st.color, scale: HATCH_SCALE });
+    const xs = z.ring.map(([x]) => toPx(x)), zs = z.ring.map(([, zz]) => toPx(zz));
+    const bounds = [Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs)];   // for gradients
+    if (st.symbol?.layers?.length) fillPolygon(ctx, path, st.symbol, { color: st.color, scale: HATCH_SCALE, bounds });
     else {
       ctx.globalAlpha = st.fillOpacity;
       ctx.fillStyle = st.color;
@@ -740,6 +742,8 @@ if (import.meta.env.DEV) {
           },
           own: ["colormap", "scale", "rampMin", "rampMax", "size", "opacity", "outlineColor", "outlineWidth", "outlineOpacity"],
         },
+      ],
+      basemap: [
         {
           id: "terrain",
           visible: shownBy("terrain"),

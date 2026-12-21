@@ -44,7 +44,9 @@ Pick the job:
   data layer looks (its colour, ramp, range, scale, size, width, opacity,
   outline, symbol, classes, breaks) lives in that layer's own config object,
   registered as a Symbology layer, even when the layer has a single level and
-  no classes. Global settings is for what belongs to no one layer: basemap,
+  no classes. A basemap the app draws from config (land, sea, coast,
+  graticule, terrain) goes in the registration's `basemap` list. Global
+  settings is for what belongs to no one layer: an ArcGIS basemap id,
   lighting, fog, camera, animation, the page. When unsure, it's Symbology.
   Registered layers drop out of Global settings by themselves.
 - **Layered symbols by default.** Every Symbology layer, of every geometry,

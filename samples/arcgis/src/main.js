@@ -144,6 +144,11 @@ const pointsLayer = new FeatureLayer({
   renderer: pointRenderer(),
 });
 
+// What each layer is drawn with now, taken as they're built: the dev editor may
+// change CONFIG while the view loads (bringing back unsaved edits after a reload),
+// and its first refresh must then see those as changes
+const drawn = new Map(looks().map(([layer, look]) => [layer, JSON.stringify(look)]));
+
 await mapEl.viewOnReady();
 mapEl.map.addMany([elevationLayer, zonesLayer, districtsLayer, parcelsLayer, pointsLayer]);
 renderLegend();
@@ -166,7 +171,6 @@ function looks() {
     [parcelsLayer, parcelRenderer()], [elevationLayer, ramp],
   ];
 }
-const drawn = new Map(looks().map(([layer, look]) => [layer, JSON.stringify(look)]));
 
 // Redraw after CONFIG changes
 export function refreshSymbology() {

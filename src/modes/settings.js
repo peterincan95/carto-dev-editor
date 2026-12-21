@@ -52,7 +52,7 @@
 import { h, icon, iconButton, request } from "../ui.js";
 import { createSettingsAsk } from "../settings-ai.js";
 import { used, readBy } from "../track.js";
-import { createConfigAccess, control, humanize, inferType, numberRange, parsePath, pathText } from "../config.js";
+import { createConfigAccess, control, humanize, inferType, numberRange, parsePath, pathText, symbologyLayers } from "../config.js";
 import { reverseKeyOf, rampEdits, rampValueOf } from "../ramp-picker.js";
 
 const STORE = "carto-dev-editor:settings-open";   // groups opened since the last save
@@ -182,7 +182,7 @@ export const settingsMode = {
         out.add(o);
         Object.values(o).forEach(walk);
       };
-      ui.registry.get("symbology")?.layers?.forEach((l) => walk(l.node));
+      symbologyLayers(ui.registry.get("symbology")).forEach((l) => walk(l.node));
       return out;
     }
 

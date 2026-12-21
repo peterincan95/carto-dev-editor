@@ -10,7 +10,7 @@ Decide this first for every value a feature adds, and err towards Symbology:
 
 | Symbology (a layer entry) | Global settings |
 |---|---|
-| Anything that changes how one data layer draws: colour, colour ramp and its range and scale, size, line width, opacity, outline, layered symbol, class colours and breaks, height or extrusion driven by the data, the layer's own blend or glow | What belongs to no one layer: basemap, terrain and lighting, fog, camera and start view, animation speed and timing, page and UI settings, data paths and budgets (usually hidden) |
+| Anything that changes how one data layer draws: colour, colour ramp and its range and scale, size, line width, opacity, outline, layered symbol, class colours and breaks, height or extrusion driven by the data, the layer's own blend or glow. A basemap the app draws itself (land and sea, coastlines, graticule, terrain): entries in the registration's `basemap` list | What belongs to no one layer: an ArcGIS basemap id, lighting, fog, camera and start view, animation speed and timing, page and UI settings, data paths and budgets (usually hidden) |
 
 - A layer with no classes is still a Symbology layer: one level, its props in
   `own`. A continuous layer (points on a ramp, a heat surface, a raster)
@@ -22,6 +22,10 @@ Decide this first for every value a feature adds, and err towards Symbology:
   value inside a registered layer's object, so nothing shows twice.
 - A value that seems global but is about one layer (the glow of the commute
   lines, the point size of the parcels) is the layer's.
+- When the app fills a level's missing value from elsewhere (lines in their
+  nationality's point colour), give the layer a `fallback` for that prop
+  (`{ color: { from: label, get: (obj) => ... } }`) sharing one function with
+  the drawing code, so the list's swatches match the map.
 - Global settings `main` lists only global values; a layer's key values show
   in its Symbology panel.
 
@@ -39,7 +43,10 @@ Decide this first for every value a feature adds, and err towards Symbology:
    No look values hard-coded in the drawing code.
 3. **Refresh.** `refresh()` applies them again: a changed value shows without
    a reload. It runs on every step of a drag: redraw only what changed, in
-   place, so nothing flickers (no new layers, images or elements).
+   place, so nothing flickers (no new layers, images or elements). To know
+   what changed, compare with what each layer was built with, recorded as it's
+   built (before any `await`): the editor restores unsaved edits while the
+   page loads and then calls `refresh()` once.
 4. **Main settings.** For a global feature, add the one to three values that change its look most
    to `main` in the settings registration (a fog feature: its density, not its
    near and far clip). If the user has already put that value away with −,
@@ -94,11 +101,14 @@ Decide this first for every value a feature adds, and err towards Symbology:
   `registerEffects(EFFECTS)` once at startup. ArcGIS and canvas drawing get
   them from `toCIM` / `drawMarkers` / `fillPolygon`; a renderer of its own
   must draw what `strokeLayers()` and `fillLayers()` return: each stroke's
-  `offsetX`/`offsetY` and `wave`, each fill's `offsetX`/`offsetY` and `donut`,
-  in screen px (`WAVE_GLSL` or `displaceLine()` for waves). When the user asks
-  for an effect, add it to the symbol's `effects` in config (built-in types:
-  `shadow`, `wave`, `donut`); for a new look, use Create new effect or write a
-  type from the primitives in `symbol-effects.js`. Only a look the primitives
+  `offsetX`/`offsetY`, `wave` and (polygon outlines) `grow`, each fill's
+  `offsetX`/`offsetY`, `donut`, `grow` and `gradient`, in screen px
+  (`WAVE_GLSL` or `displaceLine()` for waves, `growRing()` for outlines,
+  `gradientGeometry()` for gradients; `fillPolygon` needs `bounds` for them).
+  When the user asks for an effect, add it to the symbol's `effects` in config
+  (built-in types: `shadow`, `halo`, `glow`, `rings`, `stack`, `wave`,
+  `sketch`, `donut`, `waterlines`, `cutout`); for a new look, use Create new
+  effect or write a type from the primitives in `symbol-effects.js`. Only a look the primitives
   can't make gets a code type (`expand()`) and renderer work.
 - The legend draws from the same resolved values (`toSVG` for symbols), so it
   follows edits.
@@ -128,8 +138,8 @@ user asks.
       config object; no data-layer values (colours, ramps, sizes, widths,
       opacities of one layer) left in Global settings or in loose top-level
       config keys.
-- [ ] Copied shared files match the current `src/shared/` versions (compare
-      ignoring line endings and the first comment line).
+- [ ] Copied shared files match the current `src/shared/` versions (the
+      editor's toolbar shows a warning naming any that don't).
 - [ ] UI text is in the copy module, read at render time; no stray literals in
       markup or components.
 - [ ] Look values are in config with unit comments; none hard-coded in drawing.

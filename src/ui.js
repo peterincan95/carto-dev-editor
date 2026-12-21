@@ -45,6 +45,8 @@ const ICONS = {
   code: "M8 7l-5 5 5 5M16 7l5 5-5 5",
   sparkle: "M11 3l1.9 5.1L18 10l-5.1 1.9L11 17l-1.9-5.1L4 10l5.1-1.9zM18.5 14.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z",
   check: "M5 12.5l4.5 4.5L19 7.5",
+  alert: "M12 4L2.5 20h19zM12 10v4.5M12 17.5h.01",
+  copy: "M8 8h11v11H8zM16 8V5H5v11h3",
   gauge: "M3.5 17a8.5 8.5 0 1 1 17 0M12 17l4.5-5.5M6.2 11.2l1.4 1M12 8.5v1.6M17.8 11.2l-1.4 1",
 };
 
@@ -94,10 +96,10 @@ export function createPopup(root, { slot = () => null } = {}) {
   }
 
   // footer: buttons on the left of the footer (Copy mode's Proofread)
-  // isDirty: a popup that holds changes until Apply (Copy, Style). Its footer
-  // reads Discard / Apply, Apply is on only with changes, and closing it any
   // back: a Back button in the header, for a popup opened from a list
   // hover: the page's elements still highlight under the pointer while it's open (Style mode's Find)
+  // isDirty: a popup that holds changes until Apply (Copy, Style). Its footer
+  // reads Discard / Apply, Apply is on only with changes, and closing it any
   // other way (×, Esc, picking something else, another mode) is refused while
   // it has changes: see leave().
   function open({ title, subtitle, actions = [], footer = [], body, at, onApply, onCancel, isDirty = null, applyLabel = "Apply", cancelLabel = null, wide = false, sizeKey = wide ? "wide" : "narrow", back = null, hover = false }) {

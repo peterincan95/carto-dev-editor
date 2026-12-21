@@ -35,7 +35,7 @@ import monoLatin from "./fonts/roboto-mono-latin.woff2?url";
 import monoLatinExt from "./fonts/roboto-mono-latin-ext.woff2?url";
 import sansLatin from "./fonts/inter-latin.woff2?url";
 import sansLatinExt from "./fonts/inter-latin-ext.woff2?url";
-import { h, icon, createPopup, createHighlight, toast } from "./ui.js";
+import { h, icon, createPopup, createHighlight, toast, request } from "./ui.js";
 import { createSession } from "./session.js";
 import { createConfigAccess } from "./config.js";
 import { copyMode } from "./modes/copy.js";
@@ -185,8 +185,18 @@ export function startEditor(options = {}) {
   const listBtn = h("button", { type: "button", class: "ed-tool", "aria-label": "Unsaved edits", title: "Unsaved edits", onclick: () => showChanges() }, icon("list"));
   const count = h("span", { class: "ed-count", "aria-hidden": "true" });
   const saveBtn = h("button", { type: "button", class: "ed-tool", onclick: () => saveAll() }, icon("save"), count);
+  // The app's copies of the editor's shared files (symbol.js, effects.js...) that are out of date
+  const staleBtn = h("button", { type: "button", class: "ed-tool ed-tool-alert", hidden: true }, icon("alert"));
   const toolbar = h("div", { class: "ed-toolbar", role: "toolbar", "aria-label": "Dev editor" },
-    grip, modeBar, h("span", { class: "ed-divider" }), undoBtn, redoBtn, h("span", { class: "ed-divider" }), listBtn, saveBtn);
+    grip, modeBar, h("span", { class: "ed-divider" }), undoBtn, redoBtn, h("span", { class: "ed-divider" }), listBtn, saveBtn, staleBtn);
+  request("shared-stale", {}).then(({ stale = [] }) => {
+    if (!stale.length) return;
+    const label = `Out of date: ${stale.map((s) => s.file).join(", ")}`;
+    staleBtn.title = label;
+    staleBtn.setAttribute("aria-label", label);
+    staleBtn.onclick = () => ui.toast(label, "error");
+    staleBtn.hidden = false;
+  }).catch(() => { /* an older plugin: no check */ });
   const hint = h("div", { class: "ed-hint", hidden: true });
   root.append(toolbar, hint);
 
@@ -329,6 +339,9 @@ export function startEditor(options = {}) {
       showPreview(null);
       if (dock) return;
       if (edge) return setDock(edge);
+      // Back inside the window
+      const r = toolbar.getBoundingClientRect();
+      placeToolbar(r.left, r.top);
       const p = toolbar.getBoundingClientRect();
       localStorage.setItem(`${STORE}toolbar`, JSON.stringify({ x: p.left, y: p.top }));
     };
@@ -339,9 +352,6 @@ export function startEditor(options = {}) {
   });
   addEventListener("resize", () => {
     if (dock) return;
-      // Back inside the window
-      const r = toolbar.getBoundingClientRect();
-      placeToolbar(r.left, r.top);
     if (toolbar.dataset.placed !== undefined) {
       const r = toolbar.getBoundingClientRect();
       placeToolbar(r.left, r.top);

@@ -59,18 +59,27 @@ export function parseOutput(stdout) {
   }
 }
 
+/** The child's environment (exported for the tests). Started from inside a
+ * Claude Code session (e.g. its preview), the child would think it's nested;
+ * and an ANTHROPIC_API_KEY in the environment would take precedence over the
+ * user's sign-in, which is what the editor runs on. */
+export function childEnv(parent = process.env) {
+  const env = { ...parent };
+  for (const k of Object.keys(env)) {
+    if (k === "CLAUDECODE" || k.startsWith("CLAUDE_CODE_SSE") || k === "CLAUDE_CODE_ENTRYPOINT" || k === "ANTHROPIC_API_KEY") delete env[k];
+  }
+  return env;
+}
+
 export function createClaude({ root, command, model, effort, timeout = 240_000 } = {}) {
   // Looked up per request: installing Claude Code doesn't need a dev server restart
 
   /** { system, prompt, schema, signal } -> { data, cost, ms } */
   function run({ system, prompt, schema, signal }) {
     return new Promise((resolve, reject) => {
-      const env = { ...process.env };
-      // Started from inside a Claude Code session (e.g. its preview), the child would think it's nested
-      for (const k of Object.keys(env)) if (k === "CLAUDECODE" || k.startsWith("CLAUDE_CODE_SSE") || k === "CLAUDE_CODE_ENTRYPOINT") delete env[k];
       let child;
       try {
-        child = spawn(findClaude(command), claudeArgs({ system, schema, model, effort }), { cwd: root, env, windowsHide: true });
+        child = spawn(findClaude(command), claudeArgs({ system, schema, model, effort }), { cwd: root, env: childEnv(), windowsHide: true });
       } catch (err) {
         return reject(new Error(err.code === "ENOENT" ? INSTALL_HINT : err.message));
       }

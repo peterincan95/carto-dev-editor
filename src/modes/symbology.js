@@ -30,6 +30,11 @@
 //       },
 //       own: ["width", "opacity"],    the properties set at the layer level
 //       derive: { color: "lighten" }, optional: how a level can derive a property (see resolve.js)
+//       fallback: {                   optional: where a level that lists a prop but has no value gets one, when not from above
+//         color: { from: "Points", get: (obj, chain) => ...,     from: a label for its source
+//                  node: (obj, chain) => ... },                  optional: the config object it comes from, linked to
+//       },
+//       swatch: "landColor",          optional: the colour prop the list's swatch shows (default: color)
 //       children: {                   optional: the next level down
 //         key: "groups",              the array of child objects in each node
 //         label: (obj) => ...,        a child's name (default: its id)
@@ -41,6 +46,7 @@
 //                                     to config with nodeFor({ [field]: value }))
 //       },
 //     }],
+//     basemap: [{ ... }],             optional: the basemap's parts, as layers, listed in a Basemap section
 //   });
 //
 // ArcGIS maps: pass the view, and for each registered layer the ArcGIS layer
@@ -75,12 +81,13 @@
 //
 //   props: { symbol: { type: "symbol", replaces: ["outlineColor", "outlineWidth"] }, ... }
 //
-// A symbol's effects (src/shared/effects.js: drop shadow, wave, donut and the
+// A symbol's effects (src/shared/effects.js: the built-in types and the
 // project's own) have their own section under the Symbol row: + Effect adds
 // one of the types for the layer's geometry, or Create new effect asks Claude
 // for a new type. The section and each effect fold; an effect shows its
 // type's main settings first. Effects reorder (drag, or the arrow), switch
-// off and remove. Stored in the symbol's effects key; the app needs nothing
+// off and remove; a built-in one can be duplicated to the project, as a type
+// of its own in the effects module. Stored in the symbol's effects key; the app needs nothing
 // new: symbol.js draws them.
 //
 // Colour ramps (cmocean and Scientific colour maps, src/shared/ramp.js):
@@ -98,7 +105,7 @@
 //   colormap key (rampKey on the layer to change it), and each class's colour
 //   stays editable. The app needs nothing new for this.
 import { h, icon, iconButton } from "../ui.js";
-import { createConfigAccess, control, humanize, pathText } from "../config.js";
+import { createConfigAccess, control, humanize, pathText, symbologyLayers } from "../config.js";
 import { effective, deriveOf, OPS } from "../shared/resolve.js";
 import { arcgisPick, readLayer, setLive, getLive, mapLayers, classWheres, hideWhere } from "../arcgis.js";
 import { rampSteps, rampCss, RAMP_SCALES, CURVE_LINEAR } from "../shared/ramp.js";
@@ -108,8 +115,8 @@ import { toSVG, SHAPES } from "../shared/symbol.js";
 import { createSymbologyAsk } from "../symbology-ai.js";
 import { breakKeys, readBreaks, breaksEdits, breaksControl } from "../breaks.js";
 import { openSymbolEditor } from "../symbol-editor.js";
-import { effectType, newEffect } from "../shared/effects.js";
-import { effectFields, effectLabel, openEffectMenu, createEffectPrompt, projectEffects } from "../effects-ui.js";
+import { BUILT_IN, effectType, newEffect } from "../shared/effects.js";
+import { effectFields, effectLabel, openEffectMenu, createEffectPrompt, projectEffects, duplicateEffect } from "../effects-ui.js";
 import { createVisibility, switchOf } from "../visibility.js";
 
 const DERIVE_DEFAULT = { lighten: 0.25, scale: 1.25, offset: 1 };
@@ -136,7 +143,8 @@ export const symbologyMode = {
     // ---- the tree, rebuilt from the config objects each time (they change)
     function tree() {
       const out = [];
-      for (const layer of spec().layers ?? []) {
+      const basemap = new Set(spec().basemap ?? []);
+      for (const layer of symbologyLayers(spec())) {
         const where = cfg.locate(layer.node);
         if (!where) {
           console.warn(`[dev-editor] symbology layer "${layer.id}": its node isn't in a config module`);
@@ -155,23 +163,28 @@ export const symbologyMode = {
           }
           return node;
         };
-        out.push(build(layer.node, layer, where.path, null, layer.label ?? humanize(layer.id)));
+        const root = build(layer.node, layer, where.path, null, layer.label ?? humanize(layer.id));
+        root.basemap = basemap.has(layer);
+        out.push(root);
       }
       return out;
     }
     const allNodes = (nodes) => nodes.flatMap((n) => [n, ...allNodes(n.children)]);
 
-    // Properties listed at a level above this node's
-    const inheritable = (node, prop) => {
+    // Properties listed at a level above this node's, or with a fallback
+    const fallbackOf = (node, prop) => (node.desc.own?.includes(prop) && node.layer.fallback?.[prop]) || null;
+    const fromAbove = (node, prop) => {
       for (let p = node.parent; p; p = p.parent) if (p.desc.own?.includes(prop)) return true;
       return false;
     };
-    const value = (node, prop) => effective(node.chain, prop, node.layer.derive);
+    const inheritable = (node, prop) => fromAbove(node, prop) || !!fallbackOf(node, prop);
+    const value = (node, prop) => effective(node.chain, prop, node.layer.derive) ?? fallbackOf(node, prop)?.get(node.obj, node.chain);
     const ownCount = (node) => (node.desc.own ?? []).filter((p) => inheritable(node, p) && (node.obj[p] !== undefined || (deriveOf(node.layer.derive, p) && node.obj[deriveOf(node.layer.derive, p).key] !== undefined))).length;
     // A colour's swatch, or a continuous ramp's gradient
     const rampPropOf = (node) => (node.desc.own ?? []).find((p) => node.layer.props[p]?.type === "colormap");
     const swatchOf = (node) => {
-      if (node.layer.props.color) return value(node, "color");
+      const sp = node.layer.swatch ?? "color";
+      if (node.layer.props[sp]) return value(node, sp);
       const rp = rampPropOf(node);
       if (!rp || !node.obj[rp]) return null;
       const def = node.layer.props[rp];
@@ -245,6 +258,7 @@ export const symbologyMode = {
         stored: () => node.obj[sp],
         parent: () => (node.parent ? value(node.parent, sp) : undefined),
         inheritedFrom: node.parent && (from || node.parent.desc.own?.includes(sp) || inheritable(node, sp)) ? (from ?? node.parent).label : null,
+        showFrom: () => show(from ?? node.parent),
         classColor: () => (node.layer.props.color ? value(node, "color") : undefined),
         icons: iconsObj(),
         live: (sym) => { cfg.set(node.file, path, sym); cfg.refreshApp(); },
@@ -364,6 +378,11 @@ export const symbologyMode = {
             h("span", { class: "ed-effect-name" }, effectLabel(e)),
             t ? null : h("span", { class: "ed-tag" }, "missing")),
           iconButton("up", "Move up", () => i > 0 && move(i, i - 1), { disabled: i === 0 }),
+          BUILT_IN[e.type] && projectEffects(ui) ? iconButton("copy", "Duplicate to project", async () => {
+            let id;
+            try { id = await duplicateEffect(ui, e.type); } catch (err) { ui.toast(err.message, "error"); return; }
+            change(`duplicate ${effectLabel(e).toLowerCase()} to project`, (list) => { list[i] = { ...list[i], type: id }; });
+          }) : null,
           iconButton(off ? "dot" : "eye", off ? "Switch on" : "Switch off",
             () => change(`${off ? "switch on" : "switch off"} ${effectLabel(e).toLowerCase()}`, (list) => { const { enabled, ...rest } = list[i]; list[i] = off ? rest : { ...rest, enabled: false }; }),
             { "aria-pressed": String(!off) }),
@@ -457,12 +476,12 @@ export const symbologyMode = {
       render();
     };
     // A level's classes (or groups): a heading that folds the list, remembered per level
-    const childList = (key, title, rows) => {
+    const childList = (key, title, rows, rowsClass = "ed-rows") => {
       const open = !folded.has(key);
       return h("section", { class: "ed-childlist" },
         h("button", { type: "button", class: "ed-section-title ed-childlist-head", "aria-expanded": String(open), onclick: () => toggleFold(key) },
           h("span", { class: "ed-fold" }, icon("next", 12)), title),
-        open ? h("div", { class: "ed-rows" }, rows) : null);
+        open ? h("div", { class: rowsClass }, rows) : null);
     };
     // A tree line: the fold toggle (for a level with children), then the row
     const treeLine = (key, depth, hasKids, rowEl) => h("div", { class: "ed-tree-line", style: `--depth:${depth}` },
@@ -473,7 +492,7 @@ export const symbologyMode = {
 
     // ---- layers read live from the ArcGIS view (not registered)
     function liveLayers() {
-      const taken = new Set((spec().layers ?? []).map((l) => l.layer).filter(Boolean));
+      const taken = new Set(symbologyLayers(spec()).map((l) => l.layer).filter(Boolean));
       return mapLayers(spec().view).filter((l) => !taken.has(l)).map(readLayer);
     }
     const liveKey = (n) => (n.symbolPath ? n.symbolPath.join(".") : `#${n.label}`);
@@ -625,13 +644,17 @@ export const symbologyMode = {
           ...(folded.has(key) ? [] : n.children.flatMap((c) => liveRow(c, depth + 1))),
         ];
       };
-      return [
-        h("div", { class: "ed-rows ed-tree" }, tree().flatMap((n) => row(n, 0))),
-        live.length
-          ? [h("h3", { class: "ed-section-title", title: "Read from the map's renderers. Edits show live but aren't saved." }, "Other layers (live only)"),
-            h("div", { class: "ed-rows ed-tree" }, live.flatMap((n) => liveRow(n, 0)))]
-          : null,
-      ];
+      const roots = tree();
+      const base = roots.filter((n) => n.basemap);
+      // Sections that fold (remembered): map layers, basemap, other layers. One alone has no heading.
+      const sections = [
+        ["layers", "Map layers", roots.filter((n) => !n.basemap).flatMap((n) => row(n, 0))],
+        ["basemap", "Basemap", base.flatMap((n) => row(n, 0))],
+        ["live", "Other layers (live only)", live.flatMap((n) => liveRow(n, 0))],
+      ].filter(([, , rows]) => rows.length);
+      if (sections.length === 1) return [h("div", { class: "ed-rows ed-tree" }, sections[0][2])];
+      return h("div", { class: "ed-tree-sections" },
+        sections.map(([id, title, rows]) => childList(`section|${id}`, title, rows, "ed-rows ed-tree")));
     }
 
     function liveView(n) {
@@ -753,8 +776,7 @@ export const symbologyMode = {
       });
       return h("div", { class: "ed-field", "data-state": "own" },
         h("div", { class: "ed-field-head" }, h("span", { class: "ed-field-label", title: `${pathText([...node.path, key])} in ${node.file}` }, label)),
-        ctl.el,
-        kids.length ? h("p", { class: "ed-note" }, `Sets the colours of the ${kids.length} ${humanize(node.desc.children.key).toLowerCase()} above, evenly spaced along the ramp. Each stays editable.`) : null);
+        ctl.el);
     }
 
     // A ramp's scale: linear, log, sqrt, or custom, drawn through a curve the
@@ -828,6 +850,26 @@ export const symbologyMode = {
         ctl.el);
     }
 
+    // Where an inherited value comes from: { label, node } (node: the level to link to, or null).
+    // The nearest level above that sets or derives it, else the layer's fallback, else the level above.
+    const inheritedFrom = (node, prop) => {
+      const dkey = deriveOf(node.layer.derive, prop)?.key;
+      for (let p = node.parent; p; p = p.parent) {
+        if (p.obj[prop] !== undefined || (dkey && p.obj[dkey] !== undefined)) return { label: p.label, node: p };
+      }
+      const fb = fallbackOf(node, prop);
+      if (fb) {
+        const target = fb.node?.(node.obj, node.chain);
+        const at = target ? allNodes(tree()).find((n) => n.obj === target) : null;
+        const label = at?.parent ? `${fb.from ?? at.layer.label ?? humanize(at.layer.id)} › ${at.label}` : fb.from ?? at?.label ?? "fallback";
+        return { label, node: at ?? null };
+      }
+      return { label: node.parent.label, node: node.parent };
+    };
+    // "From <level>", the level a link to its settings
+    const fromNote = ({ label, node }) => h("p", { class: "ed-note" }, "From ",
+      node ? h("button", { type: "button", class: "ed-link", onclick: () => show(node) }, label) : label);
+
     // One property of a node: its control, and for an inherited one, how it gets its value
     function field(node, prop) {
       const def = { ...(node.layer.props[prop] ?? { type: "text" }) };
@@ -899,7 +941,7 @@ export const symbologyMode = {
         h("div", { class: "ed-field-head" }, h("span", { class: "ed-field-label", title: `${pathText(path)} in ${node.file}` }, label), chips),
         main.el,
         deriveCtl ? h("div", { class: "ed-derive" }, h("span", { class: "ed-note" }, (DERIVE_RANGE[d.op] ?? {}).label ?? d.op), deriveCtl.el) : null,
-        state === "inherit" ? h("p", { class: "ed-note" }, `From ${node.parent.label}.`) : null);
+        state === "inherit" ? fromNote(inheritedFrom(node, prop)) : null);
     }
 
     // ---- popup
@@ -924,13 +966,13 @@ export const symbologyMode = {
       const node = view && allNodes(tree()).find((n) => pathText(n.path) === pathText(view.path) && n.file === view.file);
       if (view && !node) view = null;
       if (!node) {
-        const count = (spec().layers ?? []).length;
-        popup.update({ title: "Layers", subtitle: `${count} registered layer${count === 1 ? "" : "s"}`, body: treeView(), actions: [], keepScroll });
+        const count = (spec().layers ?? []).length, base = (spec().basemap ?? []).length;
+        popup.update({ title: "Layers", subtitle: `${count} registered layer${count === 1 ? "" : "s"}${base ? ` · ${base} basemap` : ""}`, body: treeView(), actions: [], keepScroll });
         syncSwitches();
       } else {
         popup.update({
           title: node.label,
-          subtitle: node.parent ? `${node.layer.label ?? humanize(node.layer.id)} · ${node.file}` : `Layer · ${node.file}`,
+          subtitle: node.parent ? `${node.layer.label ?? humanize(node.layer.id)} · ${node.file}` : `${node.basemap ? "Basemap" : "Layer"} · ${node.file}`,
           body: nodeView(node),
           back: () => show(node.parent),
           keepScroll,

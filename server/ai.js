@@ -27,7 +27,7 @@
 import path from "node:path";
 import { COLORMAPS } from "../src/shared/colormaps.js";
 import { RAMP_SCALES } from "../src/shared/ramp.js";
-import { SHAPES } from "../src/shared/symbol.js";
+import { SHAPES, MAX_GRADIENT_STOPS } from "../src/shared/symbol.js";
 import { BUILT_IN, PRIMITIVES, checkEffectType, effectId } from "../src/shared/effects.js";
 import { checkBreaks } from "../src/breaks.js";
 import { sameData } from "../src/copy-template.js";
@@ -69,7 +69,7 @@ How to answer:
 - Keep values in the property's range and options. Colours are 6-digit hex. Colour ramps must be one of the ramp ids given, or a custom gradient: [[place, "#rrggbb"], ...], places 0 to 1 in ascending order from 0 to 1, 2 to 16 stops, blended evenly between them; use one only when asked for colours no listed ramp has.
 - Symbols (type symbol) are layered: { "layers": [ ...top first ] }.
   Point layers are markers: { "icon": "shape/circle", "size": 12, "offsetX": 0, "offsetY": 0, "rotation": 0, "fill": "#hex", "fillOpacity": 1, "stroke": "#hex", "strokeWidth": 1, "strokeOpacity": 1, "classColor": "fill" }. icon is a built-in shape (shape/<name>), an icon in the project, or a library icon from the list given; use only ids listed.
-  Line and polygon layers: { "type": "stroke", "color": "#hex", "width": 1, "opacity": 1, "dash": [6, 3], "cap": "round" } and, for polygons, { "type": "fill", "color": "#hex", "opacity": 1 } or a hatch { "type": "fill", "color": "#hex", "hatch": { "angle": 45, "spacing": 6, "width": 1 } }.
+  Line and polygon layers: { "type": "stroke", "color": "#hex", "width": 1, "opacity": 1, "dash": [6, 3], "cap": "round" } and, for polygons, { "type": "fill", "color": "#hex", "opacity": 1 } or a hatch { "type": "fill", "color": "#hex", "hatch": { "angle": 45, "spacing": 6, "width": 1 } }, or a gradient { "type": "fill", "color": "#hex", "gradient": { "type": "linear", "angle": 90, "stops": [[0, 0.35], [1, "#hex", 0.5]] } } (type "linear" or "radial"; angle in degrees, 0 runs left to right, anticlockwise; 2 to 4 stops [place 0–1, colour, optional opacity], a colour being "#hex" or a number from -1 to 1: the layer's own colour (the class's, if it takes it) lighter (+) or darker (-) by that much, so classes keep their own colours).
   Class breaks (type breaks) set the ranges of a level's classes, as one ascending list with one more value than the level has classes (counts gives how many): class i runs from breaks[i] to breaks[i+1], so neighbouring classes always meet. Change ranges only through it.
   A custom curve (type curve) is the scale of a continuous ramp drawn by hand: [[x, y], ...], x the place in the value range (0 at the ramp's start value, 1 at its end), y the place on the colour ramp (0 to 1). Points go in ascending x, from x 0 to x 1, at most 32; the curve passes smoothly through them without overshooting. It applies only to a custom scale: setting a curve also switches the scale to custom, so don't set the scale too.
   classColor marks what takes each class's colour ("fill", "stroke" or "both" on a marker, true on a stroke or fill), on any number of layers, so classes need only their colour. A level's size scales the whole symbol so its largest marker is that size.
@@ -89,8 +89,10 @@ ${scopeRule("the values of the settings given", "Global settings")}`;
 const EFFECT_SYSTEM = `You are designing a new effect for a map symbol in an in-browser editor. Symbols are layered (markers for points; strokes, and fills for polygons) and carry a stack of effects. A new effect type is built from primitives, applied in order to the symbol's layers:
 ${Object.entries(PRIMITIVES).map(([k, p]) => `- ${k} { ${Object.entries(p.args).map(([a, t]) => `${a}: ${Array.isArray(t) ? t.map((x) => `"${x}"`).join(" | ") : t}`).join(", ")} }${p.nested ? ", ops: [...]" : ""}${p.geometry ? ` (only for ${p.geometry.join(" and ")} symbols)` : ""}`).join("\n")}
 What they do:
-- copy: copies of the layers so far, placed below or above them, recoloured (color) and faded (opacity multiplies) if given, with their own ops (nested ops apply to the copies only). Use it for shadows, glows, doubled lines, outlines offset from the original.
+- copy: copies of the layers so far (of: "all", "originals" for the symbol's own layers without earlier copies, "strokes" or "fills"), placed below or above them, with their own ops (nested ops apply to the copies only), then recoloured (color) and faded (opacity multiplies) if given. count makes that many copies (1 to 12), each further one fainter by fade (0 to 1); inside a counted copy, a number argument of a nested op may step from copy to copy: { "from": 0, "each": "$spacing" } (copy k gets from + each × k) or { "from": 1, "to": "$width" } (from on the first copy to to on the last). Use it for shadows, glows, rings, stacks, doubled lines, outlines offset from the original.
 - move: shifts layers by dx, dy screen px (up is +).
+- grow: spreads layers out by width screen px: markers get bigger, line strokes wider, polygon fills and outlines move outward from the shape. Use it in a copy below for halos and glows.
+- outline: turns layers into outlines width px wide: markers keep only an outline (of their fill colour), polygon fills become opaque strokes along their edge. With a counted copy and a stepped grow it makes concentric rings.
 - wave: makes strokes wavy: amplitude (px across), period (px along), seed (a whole number, for random waves), shape "random" (each half wave a random height) or "sine".
 - donut: turns polygon fills into a band of width px inside the outline, its inner edge faded over softness (0 to 1) of the band, and the inside still filled at interior (0 to 1) of the fill's opacity.
 - opacity: multiplies every layer's opacity by factor.
@@ -104,7 +106,7 @@ How to answer:
 - opsJson: the ops, as JSON text: [{ "op": "copy", "place": "below", "color": "$color", "ops": [{ "op": "move", "dx": "$offset", "dy": 0 }] }]. At most 12 ops, copies nested at most 3 deep.
 - summary: one plain sentence on what the effect does and how it's built.
 - Defaults should look good on the symbol given.
-${`Scope: you may only build the effect from these primitives. Before answering, check whether the description can be done with them. If it can't (it needs drawing they don't do: blurs, gradients, textures, sketchy or hand-drawn lines, animation, changing the data, or anything else), make no effect: return empty paramsJson ("{}") and opsJson ("[]"), put a short plain phrase naming what's needed in outOfScope (for example "a blurred glow"), use summary for one sentence on what it needs (a new primitive in the app's renderer, written as code), and set askIn to "chat". Otherwise outOfScope is "" and askIn is "chat".`}`;
+${`Scope: you may only build the effect from these primitives. Before answering, check whether the description can be done with them. If it can't (it needs drawing they don't do: blurs, gradients (those are a fill layer's own setting, in the symbol editor), textures, tapering, arrows, animation, changing the data, or anything else), make no effect: return empty paramsJson ("{}") and opsJson ("[]"), put a short plain phrase naming what's needed in outOfScope (for example "a blurred glow"), use summary for one sentence on what it needs (a new primitive in the app's renderer, written as code), and set askIn to "chat". Otherwise outOfScope is "" and askIn is "chat".`}`;
 
 const EFFECT_SCHEMA = {
   type: "object",
@@ -374,6 +376,19 @@ function checkEffects(list, types) {
   }
   return null;
 }
+// A fill's gradient: linear or radial, an angle, 2–4 stops [place, "#hex" or −1–1, opacity?]
+export function checkFillGradient(g) {
+  if (!g || typeof g !== "object" || Array.isArray(g)) return "has a gradient that isn't an object";
+  if (g.type !== undefined && !["linear", "radial"].includes(g.type)) return "has a gradient that isn't linear or radial";
+  if (g.angle !== undefined && !num(g.angle, -360, 360)) return "has a gradient angle outside -360–360";
+  if (!Array.isArray(g.stops) || g.stops.length < 2 || g.stops.length > MAX_GRADIENT_STOPS) return `has a gradient without 2 to ${MAX_GRADIENT_STOPS} stops`;
+  for (const st of g.stops) {
+    if (!Array.isArray(st) || st.length < 2 || st.length > 3 || !num(st[0], 0, 1)) return "has a gradient stop that isn't [place 0–1, colour, opacity]";
+    if (!(typeof st[1] === "number" ? num(st[1], -1, 1) : hex(st[1]))) return "has a gradient stop colour that isn't hex or -1–1";
+    if (st.length === 3 && !num(st[2], 0, 1)) return "has a gradient stop opacity outside 0–1";
+  }
+  return null;
+}
 function checkSymbol(v, known, effects = BUILT_IN) {
   if (!v || typeof v !== "object" || !Array.isArray(v.layers) || v.layers.length > 12) return { error: "isn't a symbol ({ layers: [...] }, at most 12)" };
   const fxError = checkEffects(v.effects, effects);
@@ -390,7 +405,11 @@ function checkSymbol(v, known, effects = BUILT_IN) {
         if (l.width !== undefined && !num(l.width, 0, 50)) return { error: "has a stroke width outside 0–50" };
         if (l.dash != null && !(Array.isArray(l.dash) && l.dash.length <= 8 && l.dash.every((d) => num(d, 0, 100)))) return { error: "has a bad dash pattern" };
         if (l.cap !== undefined && !["round", "butt", "square"].includes(l.cap)) return { error: "has a bad line end" };
-      } else if (l.hatch !== undefined && !(l.hatch && num(l.hatch.angle ?? 45, -360, 360) && num(l.hatch.spacing ?? 6, 1, 100) && num(l.hatch.width ?? 1, 0.1, 20))) return { error: "has a bad hatch" };
+      } else {
+        if (l.hatch !== undefined && !(l.hatch && num(l.hatch.angle ?? 45, -360, 360) && num(l.hatch.spacing ?? 6, 1, 100) && num(l.hatch.width ?? 1, 0.1, 20))) return { error: "has a bad hatch" };
+        const gErr = l.gradient === undefined ? null : checkFillGradient(l.gradient);
+        if (gErr) return { error: gErr };
+      }
       continue;
     }
     if (l.type !== undefined && l.type !== "marker") return { error: `has an unknown layer type (${l.type})` };

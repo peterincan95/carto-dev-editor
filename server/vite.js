@@ -36,6 +36,7 @@ import { createAi } from "./ai.js";
 import { createPrefs } from "./prefs.js";
 import { createIcons } from "./icons.js";
 import { createEffects } from "./effects.js";
+import { createSharedCopies } from "./shared-copies.js";
 
 const PKG = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const VIRTUAL = "virtual:carto-dev-editor";
@@ -126,6 +127,7 @@ export default function devEditor(options = {}) {
       handlers["fonts-installed"] = () => fonts.installed();
       handlers["fonts-install"] = (body) => fonts.install(body);
       Object.assign(handlers, createPrefs({ root }));
+      Object.assign(handlers, createSharedCopies({ root }));
       let icons = null;
       if (opts.icons) {
         icons = createIcons({ root, file: opts.icons, onWrite: remember });

@@ -12,6 +12,9 @@ export function humanize(key) {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
+/** Every layer a symbology registration lists: its layers, then its basemap's */
+export const symbologyLayers = (spec) => [...(spec?.layers ?? []), ...(spec?.basemap ?? [])];
+
 /** "CONFIG.groups[0].color" -> ["CONFIG", "groups", 0, "color"] */
 export function parsePath(text) {
   return [...String(text).matchAll(/([^.[\]]+)|\[(\d+)\]/g)].map((m) => (m[2] != null ? Number(m[2]) : m[1]));

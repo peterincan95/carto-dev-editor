@@ -4,7 +4,7 @@
 // and saves it in the project's effects module (server/effects.js).
 import { h, icon, iconButton, aiRequest, request, outOfScopeNote } from "./ui.js";
 import { control, humanize } from "./config.js";
-import { effectType, effectTypesFor, registerEffects } from "./shared/effects.js";
+import { BUILT_IN, effectId, effectType, effectTypesFor, registerEffects } from "./shared/effects.js";
 
 /** The project's effects module object (id -> type), or null without the plugin's effects option */
 export const projectEffects = (ui) => ui.options.effects?.module?.EFFECTS ?? null;
@@ -12,6 +12,20 @@ export const projectEffects = (ui) => ui.options.effects?.module?.EFFECTS ?? nul
 /** Register the project's effect types with the editor's copy of effects.js (once, at start) */
 export function useProjectEffects(ui) {
   registerEffects(projectEffects(ui));
+}
+
+/**
+ * Copy a built-in effect type into the project's effects module, as a type of
+ * its own ("Halo copy", id custom/halo-copy) to change there. Returns its id.
+ */
+export async function duplicateEffect(ui, id) {
+  const mod = projectEffects(ui), t = BUILT_IN[id];
+  if (!mod || !t) throw new Error("Only built-in effects can be duplicated.");
+  const label = `${t.label} copy`;
+  const to = effectId(label, mod);
+  const saved = await request("effects-add", { id: to, type: { ...structuredClone(t), label } });
+  Object.assign(mod, saved.effects);
+  return to;
 }
 
 export const effectLabel = (effect) => effectType(effect?.type)?.label ?? humanize(String(effect?.type ?? "").replace(/^custom\//, ""));

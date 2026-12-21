@@ -5,11 +5,12 @@ import os from "node:os";
 import path from "node:path";
 import {
   applyEffects, newEffect, settingsOf, registerEffects, effectTypesFor, waveAt, displaceLine,
-  donutSteps, checkEffectType, effectId, hasEffects,
+  donutSteps, checkEffectType, effectId, hasEffects, growRing, BUILT_IN,
 } from "../src/shared/effects.js";
-import { toCIM, toSVG, strokeLayers, fillLayers, markerExtent } from "../src/shared/symbol.js";
+import { toCIM, toSVG, strokeLayers, fillLayers, markerExtent, gradientOf, gradientGeometry, shade } from "../src/shared/symbol.js";
+import { staleCopies, copyText, matches } from "../server/shared-copies.js";
 import { createEffects, readEffectsModule, writeEffectsModule } from "../server/effects.js";
-import { createAi, checkValue } from "../server/ai.js";
+import { createAi, checkValue, checkFillGradient } from "../server/ai.js";
 
 const stroke = { type: "stroke", color: "#333333", width: 1 };
 const fill = { type: "fill", color: "#cc8844", opacity: 1, classColor: true };
@@ -17,9 +18,9 @@ const fill = { type: "fill", color: "#cc8844", opacity: 1, classColor: true };
 test("effects: new ones take the type's defaults; types filter by geometry", () => {
   assert.deepEqual(newEffect("wave"), { type: "wave", period: 40, amplitude: 3, seed: 1, shape: "random" });
   assert.equal(settingsOf({ type: "donut", width: 3 }).softness, 0.7);
-  assert.deepEqual(effectTypesFor("line").map(([id]) => id), ["shadow", "wave"]);
-  assert.deepEqual(effectTypesFor("polygon").map(([id]) => id), ["shadow", "donut"]);
-  assert.deepEqual(effectTypesFor("point").map(([id]) => id), ["shadow"]);
+  assert.deepEqual(effectTypesFor("line").map(([id]) => id), ["shadow", "wave", "halo", "glow", "sketch"]);
+  assert.deepEqual(effectTypesFor("polygon").map(([id]) => id), ["shadow", "donut", "halo", "glow", "sketch", "waterlines", "cutout"]);
+  assert.deepEqual(effectTypesFor("point").map(([id]) => id), ["shadow", "halo", "glow", "rings", "stack"]);
 });
 
 test("effects: a shadow copies the layers below, recoloured and moved", () => {
@@ -202,4 +203,158 @@ test("symbols Claude suggests: effects checked against their types", () => {
   assert.match(checkValue(def, { layers: [stroke], effects: [{ type: "wave", size: 1 }] }).error, /doesn't have/);
   const custom = { "custom/glow": { label: "Glow", params: {}, ops: [] } };
   assert.equal(checkValue(def, { layers: [stroke], effects: [{ type: "custom/glow" }] }, { effects: custom }).error, undefined);
+});
+
+// ---------------------------------------------------------------- grow, outline, counted copies
+
+const dot = { icon: "shape/circle", size: 10, fill: "#336699", classColor: "fill" };
+
+test("effects: a halo is a grown, recoloured copy below", () => {
+  const pt = applyEffects({ layers: [dot], effects: [newEffect("halo")] }, "point");
+  assert.equal(pt.length, 2);
+  assert.equal(pt[1].grow, 2);
+  assert.equal(pt[1].fill, "#ffffff");
+  assert.equal(pt[1].classColor, undefined);
+  const ln = applyEffects({ layers: [stroke], effects: [newEffect("halo")] }, "line");
+  assert.equal(ln[1].width, 5);   // 1 + 2 × 2: a line's halo is a wider stroke
+  assert.equal(ln[1].fx, undefined);
+  const pg = applyEffects({ layers: [fill, stroke], effects: [newEffect("halo")] }, "polygon");
+  assert.deepEqual(pg.slice(2).map((l) => l.fx), [[{ op: "grow", width: 2 }], [{ op: "grow", width: 2 }]]);
+  assert.ok(pg.every((l) => !("copy" in l)));
+  // A recoloured copy of a gradient fill is one colour
+  const gr = applyEffects({ layers: [{ ...fill, gradient: { stops: [[0, "#000000"], [1, 0]] } }], effects: [newEffect("halo")] }, "polygon");
+  assert.ok(gr[0].gradient && !gr[1].gradient);
+});
+
+test("effects: counted copies step their arguments and fade", () => {
+  const out = applyEffects({ layers: [dot], effects: [{ type: "rings", count: 3, spacing: 4, width: 1, fade: 0.6 }] }, "point");
+  assert.equal(out.length, 4);
+  const rings = out.slice(1);
+  assert.deepEqual(rings.map((l) => l.grow), [4, 8, 12]);
+  assert.ok(rings.every((l) => l.fill === null && l.stroke === "#336699" && l.strokeWidth === 1 && l.classColor === "stroke"));
+  assert.deepEqual(rings.map((l) => +l.strokeOpacity.toFixed(3)), [1, 0.7, 0.4]);
+  // { from, to } runs from the first copy to the last
+  const glow = applyEffects({ layers: [dot], effects: [{ type: "glow", width: 11 }] }, "point").slice(1);
+  assert.equal(glow.length, 6);
+  assert.deepEqual(glow.map((l) => l.grow), [1, 3, 5, 7, 9, 11]);
+  const stack = applyEffects({ layers: [dot], effects: [{ type: "stack", count: 2, offsetX: 2, offsetY: -1 }] }, "point").slice(1);
+  assert.deepEqual(stack.map((l) => [l.shiftX, l.shiftY]), [[2, -1], [4, -2]]);
+});
+
+test("effects: sketch waves every stroke, and its copies each with a seed of its own", () => {
+  const out = applyEffects({ layers: [stroke], effects: [{ type: "sketch", count: 2, seed: 5 }] }, "line");
+  assert.equal(out.length, 3);
+  const seeds = out.map((l) => l.fx.filter((f) => f.op === "wave").map((f) => f.seed));
+  assert.deepEqual(seeds.at(-1), [5]);                     // the original, at the bottom
+  assert.deepEqual(seeds.slice(0, 2).map((s) => s[1]).sort(), [42, 79]);
+  // Only strokes are copied
+  const pg = applyEffects({ layers: [stroke, fill], effects: [{ type: "sketch", count: 1 }] }, "polygon");
+  assert.equal(pg.filter((l) => l.type === "fill").length, 1);
+});
+
+test("effects: water lines are outlines of the fills, spread out; a cutout's sheets skip the highlight", () => {
+  const out = applyEffects({ layers: [stroke, fill], effects: [{ type: "waterlines", count: 3, spacing: 5, width: 0.5 }] }, "polygon");
+  const lines = out.slice(2);
+  assert.equal(lines.length, 3);
+  assert.ok(lines.every((l) => l.type === "stroke" && l.width === 0.5 && l.color === "#4f7593" && !l.hatch));
+  assert.deepEqual(lines.map((l) => l.fx), [[{ op: "grow", width: 5 }], [{ op: "grow", width: 10 }], [{ op: "grow", width: 15 }]]);
+  const cut = applyEffects({ layers: [fill], effects: [{ type: "cutout", depth: 2 }] }, "polygon");
+  // highlight above, the fill, then two dark sheets (copies of the fill only)
+  assert.equal(cut.length, 4);
+  assert.equal(cut[0].color, "#ffffff");
+  assert.equal(cut[0].fx[0].op, "donut");
+  assert.ok(cut.slice(2).every((l) => l.color === "#000000" && l.fx.every((f) => f.op === "move")));
+});
+
+test("effects: renderers draw growth", () => {
+  const sym = { layers: [dot], effects: [newEffect("halo")] };
+  const cim = toCIM(sym, { size: 10 }).data.symbol.symbolLayers;
+  assert.deepEqual(cim.map((l) => l.size), [10, 14]);
+  assert.equal(markerExtent(sym, 10), 7);
+  const pg = toCIM({ layers: [fill], effects: [newEffect("halo")] }, { geometry: "polygon" }).data.symbol.symbolLayers;
+  assert.deepEqual(pg[1].effects, [{ type: "CIMGeometricEffectBuffer", size: 2 }]);
+  const strokes = strokeLayers({ layers: [stroke, fill], effects: [{ type: "waterlines", count: 1, spacing: 3 }] }, { geometry: "polygon" });
+  assert.deepEqual(strokes.map((s) => s.grow), [3, 0]);
+  const fills = fillLayers({ layers: [fill], effects: [newEffect("halo")] }, { color: "#112233" });
+  assert.deepEqual(fills.map((f) => f.grow), [2, 0]);
+  assert.match(toSVG({ layers: [fill], effects: [newEffect("halo")] }, { geometry: "polygon", box: 48 }), /A2 2 0 0 1/);
+});
+
+test("effects: growRing moves a closed ring outward, either way round", () => {
+  const sq = [[0, 0], [10, 0], [10, 10], [0, 10], [0, 0]];
+  const out = growRing(sq, 1);
+  assert.deepEqual(out[0].map((v) => +v.toFixed(6)), [-1, -1]);
+  assert.deepEqual(growRing([...sq].reverse(), 1)[0].map((v) => +v.toFixed(6)), [-1, -1]);
+  assert.deepEqual(growRing([[0, 0], [5, 0], [5, 5], [9, 9]], 1), [[0, 0], [5, 0], [5, 5], [9, 9]]);   // open: as it is
+  assert.deepEqual(displaceLine(sq, [{ op: "grow", width: 2 }], 0.5)[2].map((v) => +v.toFixed(6)), [11, 11]);
+});
+
+test("effects: every built-in type passes the check, so it can be duplicated to a project", () => {
+  for (const [id, t] of Object.entries(BUILT_IN)) {
+    const { type, problems } = checkEffectType(t);
+    assert.ok(type, `${id}: ${problems.join(" ")}`);
+    assert.deepEqual(problems, [], id);
+    assert.deepEqual(type.ops, t.ops, id);
+  }
+  // Steps: { from, each } or { from, to }, numbers or number settings only
+  const { problems } = checkEffectType({ label: "X", geometry: ["point"], params: { c: { type: "color" } },
+    ops: [{ op: "copy", count: 3, ops: [{ op: "grow", width: { from: 0, each: "$c" } }, { op: "move", dx: { from: 1, by: 2 } }] }] });
+  assert.equal(problems.length, 2);
+});
+
+// ---------------------------------------------------------------- gradients
+
+test("gradients: stops from the layer's colour, geometry over a box, CIM and SVG", () => {
+  assert.equal(shade("#808080", 1), "#ffffff");
+  assert.equal(shade("#808080", -0.5), "#404040");
+  const l = { type: "fill", color: "#000000", classColor: true, gradient: { type: "linear", angle: 0, stops: [[1, "#ff0000", 0.5], [0, 0.5]] } };
+  const g = gradientOf(l, "#000000");
+  assert.deepEqual(g.stops, [[0, "#808080", 1], [1, "#ff0000", 0.5]]);
+  assert.deepEqual(gradientGeometry(g, [0, 0, 10, 4]), { x0: 0, y0: 2, x1: 10, y1: 2 });
+  const up = gradientGeometry({ type: "linear", angle: 90 }, [0, 0, 10, 4]);
+  assert.deepEqual([up.y0, up.y1].map((v) => +v.toFixed(6) + 0), [4, 0]);   // y down: runs upward
+  assert.deepEqual(gradientGeometry({ type: "radial" }, [0, 0, 10, 4]), { cx: 5, cy: 2, r: 5 });
+  const cim = toCIM({ layers: [l] }, { color: "#000000", geometry: "polygon" }).data.symbol.symbolLayers[0];
+  assert.equal(cim.type, "CIMGradientFill");
+  assert.equal(cim.colorRamp.type, "CIMLinearContinuousColorRamp");
+  assert.deepEqual(cim.colorRamp.toColor, [255, 0, 0, 128]);
+  assert.equal(cim.angle, 180);   // CIM's angle points at the ramp's start
+  const radial = toCIM({ layers: [{ ...l, gradient: { ...l.gradient, type: "radial" } }] }, { color: "#000000", geometry: "polygon" }).data.symbol.symbolLayers[0];
+  assert.equal(radial.gradientMethod, "Circular");
+  assert.deepEqual(radial.colorRamp.fromColor, [255, 0, 0, 128]);   // the edge first
+  // Stops not at the ends get solid parts
+  const three = toCIM({ layers: [{ ...l, gradient: { stops: [[0.25, "#ffffff"], [0.5, "#000000"], [0.75, "#ffffff"]] } }] }, { geometry: "polygon" }).data.symbol.symbolLayers[0];
+  assert.deepEqual(three.colorRamp.weights, [0.25, 0.25, 0.25, 0.25]);
+  assert.match(toSVG({ layers: [l] }, { geometry: "polygon", box: 24 }), /<linearGradient[^>]*><stop offset="0" stop-color="#808080"/);
+  assert.equal(fillLayers({ layers: [l] }, { color: "#000000" })[0].gradient.stops.length, 2);
+});
+
+test("gradients: a symbol's gradient is checked", () => {
+  assert.equal(checkFillGradient({ type: "radial", stops: [[0, 0.4], [1, "#112233", 0.5]] }), null);
+  assert.match(checkFillGradient({ stops: [[0, "red"], [1, 0]] }), /colour/);
+  assert.match(checkFillGradient({ stops: [[0, 0]] }), /2 to 4/);
+  assert.match(checkFillGradient({ type: "conic", stops: [[0, 0], [1, 0]] }), /linear or radial/);
+  const good = checkValue({ type: "symbol" }, { layers: [{ type: "fill", color: "#112233", gradient: { stops: [[0, 0.3], [1, 0]] } }] });
+  assert.ok(good.value);
+  const bad = checkValue({ type: "symbol" }, { layers: [{ type: "fill", gradient: { stops: [[0, 2], [1, 0]] } }] });
+  assert.ok(bad.error);
+});
+
+// ---------------------------------------------------------------- apps' copies
+
+test("shared copies: the header joins the first line, and stale copies are found", async () => {
+  const text = "// Symbol effects.\r\nconst a = 1;\r\n";
+  assert.equal(copyText("effects.js", text), "// Copied from carto-dev-editor (src/shared/effects.js). Symbol effects.\nconst a = 1;\n");
+  assert.ok(matches(copyText("effects.js", text).replace(/\n/g, "\r\n"), text));
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "shared-"));
+  const shared = path.join(root, "shared");
+  await fs.mkdir(path.join(root, "src", "lib"), { recursive: true });
+  await fs.mkdir(shared);
+  await fs.writeFile(path.join(shared, "effects.js"), text);
+  await fs.writeFile(path.join(shared, "symbol.js"), "// Symbols.\n");
+  await fs.writeFile(path.join(root, "src", "effects.js"), copyText("effects.js", text));
+  await fs.writeFile(path.join(root, "src", "lib", "symbol.js"), copyText("symbol.js", "// Symbols, older.\n"));
+  await fs.writeFile(path.join(root, "src", "main.js"), "// Not a copy.\n");
+  assert.deepEqual(staleCopies(root, shared), [{ file: "src/lib/symbol.js", of: "symbol.js" }]);
+  await fs.rm(root, { recursive: true, force: true });
 });

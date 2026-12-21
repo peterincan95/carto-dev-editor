@@ -7,7 +7,7 @@
 // edited in Symbology's Effects section, not here.
 import { h, icon, iconButton } from "./ui.js";
 import { control } from "./config.js";
-import { toSVG, iconOf, symbolGeometry } from "./shared/symbol.js";
+import { toSVG, iconOf, symbolGeometry, MAX_GRADIENT_STOPS } from "./shared/symbol.js";
 import { iconPicker } from "./icon-picker.js";
 
 const POS = "carto-dev-editor:symbol-window";
@@ -37,6 +37,8 @@ function dragBy(header, win, key) {
 const clone = (v) => (v === undefined ? undefined : structuredClone(v));
 const humanize = (id) => String(id ?? "").replace(/^[a-z]+\//, "").replace(/[_-]+/g, " ").replace(/^\w/, (c) => c.toUpperCase());
 
+// A new gradient: the layer's colour, lighter at the start
+const NEW_GRADIENT = { type: "linear", angle: 90, stops: [[0, 0.35], [1, 0]] };
 const DASHES = { solid: null, dashed: [6, 3], dotted: [1, 3], "dash dot": [6, 3, 1, 3], "long dash": [12, 4] };
 const dashName = (d) => Object.entries(DASHES).find(([, v]) => JSON.stringify(v) === JSON.stringify(d ?? null))?.[0] ?? "dashed";
 
@@ -47,6 +49,7 @@ const dashName = (d) => Object.entries(DASHES).find(([, v]) => JSON.stringify(v)
  *   own() -> whether it's its own, stored() -> its own as it is in config,
  *   parent() -> the symbol set above it, if any,
  *   inheritedFrom: label of the level above it would come from (or null),
+ *   showFrom(): optional, opens that level's settings,
  *   classColor() -> the level's colour, for previews,
  *   live(symbol) -> show a value without staging it, commit(label, to, from) -> stage it,
  *   icons -> the project's ICONS object (or null),
@@ -146,7 +149,7 @@ export function openSymbolEditor(ui, ctx, { onClose } = {}) {
 
   // ---- the layer list
   function layerRow(l, i) {
-    const name = l.type === "stroke" ? `Stroke${l.dash ? ` (${dashName(l.dash)})` : ""}` : l.type === "fill" ? (l.hatch ? "Hatch fill" : "Fill") : humanize(l.icon ?? "shape/circle");
+    const name = l.type === "stroke" ? `Stroke${l.dash ? ` (${dashName(l.dash)})` : ""}` : l.type === "fill" ? (l.hatch ? "Hatch fill" : l.gradient ? "Gradient fill" : "Fill") : humanize(l.icon ?? "shape/circle");
     const cc = l.classColor ? (l.type ? "class colour" : `class colour: ${l.classColor}`) : null;
     const pick = () => { selected = i; render(); };
     const row = h("div", {
@@ -191,7 +194,8 @@ export function openSymbolEditor(ui, ctx, { onClose } = {}) {
         add("Icon", { icon: "pick", size: Math.max(1, Math.round(biggest * 1.5) / 2), fill: "#ffffff" })];
     }
     return [add("Stroke", { type: "stroke", color: "#333333", width: 1 }),
-      ...(g === "polygon" ? [add("Fill", { type: "fill", color: "#888888", opacity: 0.5 }), add("Hatch", { type: "fill", color: "#333333", hatch: { angle: 45, spacing: 6, width: 1 } })] : [])];
+      ...(g === "polygon" ? [add("Fill", { type: "fill", color: "#888888", opacity: 0.5 }), add("Gradient", { type: "fill", color: "#888888", gradient: clone(NEW_GRADIENT) }),
+      add("Hatch", { type: "fill", color: "#333333", hatch: { angle: 45, spacing: 6, width: 1 } })] : [])];
   }
 
   // ---- the selected layer's properties
@@ -256,11 +260,62 @@ export function openSymbolEditor(ui, ctx, { onClose } = {}) {
         takes() ? null : colour("Colour", "color", "#888888"),
         opacity("Opacity", "opacity"),
       );
+      if (!l.hatch) out.push(...gradientProps(l));
       if (l.hatch) {
         const hn = (label, key, min, max, step, unit, dflt) => prop(label, { type: "number", min, max, step, unit }, () => L().hatch[key] ?? dflt, (v) => { L().hatch[key] = v; }, key);
         out.push(hn("Hatch angle", "angle", -90, 90, 5, "°", 45), hn("Line spacing", "spacing", 2, 40, 0.5, "px", 6), hn("Line width", "width", 0.25, 10, 0.25, "px", 1));
       }
     }
+    return out;
+  }
+
+  // A fill's gradient: none, linear or radial; its angle; 2–4 stops, each a colour or the layer's own (lighter or darker)
+  function seg(label, opts, now, onPick, aria) {
+    return h("div", { class: "ed-field" },
+      h("div", { class: "ed-field-head" }, h("span", { class: "ed-field-label" }, label),
+        h("div", { class: "ed-seg", role: "group", "aria-label": aria ?? label }, opts.map(([id, text]) => h("button", {
+          type: "button", "aria-pressed": String(id === now), onclick: () => onPick(id),
+        }, text)))));
+  }
+  function gradientProps(l) {
+    const G = () => draft.layers[selected].gradient;
+    const g = l.gradient;
+    const out = [seg("Gradient", [["none", "None"], ["linear", "Linear"], ["radial", "Radial"]], g ? g.type ?? "linear" : "none",
+      (id) => change("symbol: gradient", (d) => {
+        const t = d.layers[selected];
+        if (id === "none") delete t.gradient;
+        else t.gradient = { ...(t.gradient ?? clone(NEW_GRADIENT)), type: id };
+      }))];
+    if (!g) return out;
+    if ((g.type ?? "linear") === "linear") out.push(prop("Angle", { type: "number", min: -180, max: 180, step: 5, unit: "°" }, () => G().angle ?? 0, (v) => { G().angle = v; }, "gradient.angle"));
+    const stops = g.stops ?? [];
+    stops.forEach(([, c], j) => {
+      const S = () => G().stops[j];
+      const fromLayer = typeof c === "number";
+      out.push(h("h4", { class: "ed-subhead" }, j === 0 ? "Start" : j === stops.length - 1 ? "End" : `Stop ${j}`,
+        iconButton("x", "Remove stop", () => change("symbol: remove stop", (d) => { d.layers[selected].gradient.stops.splice(j, 1); }), { disabled: stops.length <= 2 })));
+      out.push(
+        prop("Place", { type: "number", min: 0, max: 100, step: 1, unit: "%" }, () => Math.round((S()[0] ?? 0) * 100), (v) => { S()[0] = v / 100; }, `gradient.stops.${j}.at`),
+        seg("Colour", [["layer", "Layer"], ["own", "Own"]], fromLayer ? "layer" : "own",
+          (id) => change("symbol: stop colour", (d) => { const st = d.layers[selected].gradient.stops[j]; st[1] = id === "layer" ? 0 : (typeof st[1] === "string" ? st[1] : "#888888"); }), "Stop colour"),
+        fromLayer
+          ? prop("Lighter / darker", { type: "number", min: -100, max: 100, step: 5, unit: "%" }, () => Math.round(S()[1] * 100), (v) => { S()[1] = v / 100; }, `gradient.stops.${j}.shade`)
+          : prop("Stop colour", { type: "color" }, () => S()[1], (v) => { S()[1] = v; }, `gradient.stops.${j}.color`),
+        prop("Stop opacity", { type: "opacity" }, () => S()[2] ?? 1, (v) => { if (v === 1) S().length = 2; else { S()[2] = v; } }, `gradient.stops.${j}.opacity`),
+      );
+    });
+    out.push(h("div", { class: "ed-actions-row" }, h("button", {
+      type: "button", class: "ed-btn", disabled: stops.length >= MAX_GRADIENT_STOPS,
+      onclick: () => change("symbol: add stop", (d) => {
+        const st = d.layers[selected].gradient.stops;
+        // Halfway along the widest gap
+        let at = 0.5, gap = -1;
+        const sorted = [...st].sort((a, b) => a[0] - b[0]);
+        for (let k = 1; k < sorted.length; k++) if (sorted[k][0] - sorted[k - 1][0] > gap) { gap = sorted[k][0] - sorted[k - 1][0]; at = (sorted[k][0] + sorted[k - 1][0]) / 2; }
+        st.push([+at.toFixed(3), 0]);
+        st.sort((a, b) => a[0] - b[0]);
+      }),
+    }, icon("plus", 12), " Stop")));
     return out;
   }
 
@@ -275,7 +330,12 @@ export function openSymbolEditor(ui, ctx, { onClose } = {}) {
 
   function render() {
     titleEl.textContent = `Symbol · ${ctx.title}`;
-    subtitleEl.textContent = ctx.own() ? "Custom" : ctx.parent()?.layers?.length ? `From ${ctx.inheritedFrom}` : "Default";
+    if (ctx.own()) subtitleEl.textContent = "Custom";
+    else if (ctx.parent()?.layers?.length) {
+      subtitleEl.replaceChildren("From ", ctx.showFrom
+        ? h("button", { type: "button", class: "ed-link", onclick: () => ctx.showFrom() }, ctx.inheritedFrom)
+        : ctx.inheritedFrom);
+    } else subtitleEl.textContent = "Default";
     selected = Math.min(selected, Math.max(0, layers().length - 1));
     bigPreview = preview(draft, 72, 96);
     const sel = layers()[selected];

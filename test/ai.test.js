@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseOutput, claudeArgs } from "../server/claude.js";
+import { parseOutput, claudeArgs, childEnv } from "../server/claude.js";
 import { createAi, stylePrompt } from "../server/ai.js";
 
 const fake = (data) => ({ run: async (req) => { fake.last = req; return { data, ms: 1000 }; } });
@@ -17,6 +17,11 @@ test("claude args: no tools, schema, optional model", () => {
   assert.equal(args[args.indexOf("--tools") + 1], "");
   assert.equal(args[args.indexOf("--json-schema") + 1], '{"type":"object"}');
   assert.equal(args[args.indexOf("--model") + 1], "sonnet");
+});
+
+test("claude env: runs on the user's sign-in, not nested", () => {
+  const env = childEnv({ PATH: "p", ANTHROPIC_API_KEY: "k", CLAUDECODE: "1", CLAUDE_CODE_ENTRYPOINT: "x", CLAUDE_CODE_SSE_PORT: "1" });
+  assert.deepEqual(env, { PATH: "p" });
 });
 
 test("ai-style: keeps given rules and valid new rules, reports the rest", async () => {

@@ -1,5 +1,5 @@
 // The project's effects module: effect types made with "Create new effect"
-// (Symbology's symbol editor), kept in the file the plugin's `effects` option
+// or duplicated from a built-in one (Symbology's Effects section), kept in the file the plugin's `effects` option
 // names (e.g. src/symbol-effects.js) so the built app has them:
 //
 //   export const EFFECTS = {
@@ -14,8 +14,8 @@ import path from "node:path";
 import { checkEffectType } from "../src/shared/effects.js";
 
 const HEADER = `// Symbol effects this app's symbols use, made in the dev editor
-// (carto-dev-editor, "Create new effect"). Generated: edit them in the editor
-// rather than here. Each is built from the primitives in effects.js.
+// (carto-dev-editor: "Create new effect", or a built-in one duplicated to the
+// project). Each is built from the primitives in effects.js.
 `;
 const ID = /^custom\/[a-z][a-z0-9-]{0,40}$/;
 
